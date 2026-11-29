@@ -1855,10 +1855,10 @@ function LedgerTab({
     setInsightError('')
     try {
       const categories = stats
-        .map(
-          (stat) =>
-            `${tr(CATEGORY_LABEL[stat.category])} ¥${formatMoney(stat.amount)}（${stat.ratio}%）`,
-        )
+        .map((stat) => {
+          const share = total > 0 ? Math.round((stat.amount / total) * 100) : 0
+          return `${tr(CATEGORY_LABEL[stat.category])} ¥${formatMoney(stat.amount)}（${share}%）`
+        })
         .join('、')
       setInsight(
         await analyzeTripSpending({
