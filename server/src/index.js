@@ -1467,6 +1467,8 @@ async function handleAccountDevices(request, env) {
       .run()
   }
   const devices = await listDevices(env, user.id, token, ip)
+  // 打开设备页时顺带记录一次地区信息，后台的「可探测」列就不会一直是空的
+  await logActivity(env, request, user.id, 'devices').catch(() => {})
   return json({ devices }, 200, env, request)
 }
 
