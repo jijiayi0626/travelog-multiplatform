@@ -699,6 +699,9 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
                           ? tr('最近活跃 {time}', { time: relativeTime(device.lastSeenAt) })
                           : tr('登录于 {time}', { time: relativeTime(device.createdAt) })}
                       </p>
+                      <p className="break-all text-caption text-ink-3">
+                        {tr('IP')}：{device.ip || device.deviceName || tr('未知')}
+                      </p>
                     </div>
                     <button
                       type="button"

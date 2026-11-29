@@ -241,6 +241,100 @@ export async function answerTripQuestion(context: string, question: string): Pro
   return text
 }
 
+/* ---------------- 行程调整建议 ---------------- */
+
+export async function suggestPlanAdjustments(input: {
+  destination: string
+  days: number
+  issues: string[]
+}): Promise<string> {
+  ensureReady()
+  const system =
+    '你是行程编辑。根据给出的体检问题，给出 3 条具体可执行的调整建议：说明改哪一天、怎么改、为什么。' +
+    '只依据给出的问题，不要编造行程里没有的地点。只输出 3 行，每行以「·」开头，每行不超过 36 字。'
+  const prompt = [
+    `目的地：${input.destination || '未填'}`,
+    `天数：${input.days} 天`,
+    '发现的问题：',
+    ...input.issues.slice(0, 10).map((issue) => `- ${issue}`),
+  ].join('\n')
+  const job = await runAIJob({
+    kind: 'custom',
+    label: '行程建议',
+    system,
+    prompt,
+    temperature: 0.4,
+  })
+  const text = job.result.trim()
+  if (!text) throw new Error('AI 没有返回内容，稍后再试')
+  return text
+}
+
+/* ---------------- 花费洞察 ---------------- */
+
+export async function analyzeTripSpending(input: {
+  title: string
+  destination: string
+  days: number
+  total: number
+  budget: number
+  categories: string
+  count: number
+}): Promise<string> {
+  ensureReady()
+  const system =
+    '你是旅行记账助手。根据给出的花费数据，指出 3 条最有用的观察：哪类花得最多、是否超预算、哪里可以省。' +
+    '必须引用具体金额或比例，不要空泛建议，不要编造数据里没有的消费。' +
+    '只输出 3 行，每行以「·」开头，每行不超过 32 字，不要 Markdown 标题。'
+  const prompt = [
+    `旅程：${input.title || input.destination || '未命名'}`,
+    `天数：${input.days} 天`,
+    `总花费：¥${input.total.toFixed(2)}，共 ${input.count} 笔`,
+    input.budget > 0 ? `预算：¥${input.budget.toFixed(2)}` : '没有设置预算',
+    `分类：${input.categories || '暂无分类数据'}`,
+  ].join('\n')
+  const job = await runAIJob({
+    kind: 'custom',
+    label: '花费分析',
+    system,
+    prompt,
+    temperature: 0.3,
+  })
+  const text = job.result.trim()
+  if (!text) throw new Error('AI 没有返回内容，稍后再试')
+  return text
+}
+
+/* ---------------- 协作总结 ---------------- */
+
+export async function summarizeCollaboration(input: {
+  tripTitle: string
+  comments: string[]
+  polls: string[]
+}): Promise<string> {
+  ensureReady()
+  const system =
+    '你是旅伴协作助理。阅读大家的评论和投票，用 3–5 行总结：已经形成的共识、还没决定的分歧、需要谁去做什么。' +
+    '只根据给定内容，不确定就说不确定，不要编造。用简体中文，不要 Markdown 标题和列表符号。'
+  const prompt = [
+    `旅程：${input.tripTitle || '未命名旅程'}`,
+    '评论：',
+    ...(input.comments.length ? input.comments.slice(0, 40).map((item) => `- ${item}`) : ['（还没有评论）']),
+    '投票：',
+    ...(input.polls.length ? input.polls.slice(0, 20).map((item) => `- ${item}`) : ['（还没有投票）']),
+  ].join('\n')
+  const job = await runAIJob({
+    kind: 'custom',
+    label: '协作总结',
+    system,
+    prompt,
+    temperature: 0.3,
+  })
+  const text = job.result.trim()
+  if (!text) throw new Error('AI 没有返回内容，稍后再试')
+  return text
+}
+
 /* ---------------- 年度回顾 ---------------- */
 
 export async function summarizeYear(input: {

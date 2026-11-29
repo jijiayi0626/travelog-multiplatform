@@ -4,6 +4,7 @@ import {
   CheckCircle,
   PaperPlaneTilt,
   Plus,
+  Sparkle,
   Trash,
   X,
 } from '@phosphor-icons/react'
@@ -11,6 +12,7 @@ import type { Comment, Poll, Profile } from '../lib/types'
 import {
   closePoll,
   deleteComment,
+  deletePoll,
   getProfile,
   listComments,
   listPolls,
@@ -19,6 +21,7 @@ import {
   votePoll,
 } from '../lib/repo'
 import { useLoader } from '../lib/hooks'
+import { summarizeCollaboration } from '../lib/ai'
 import { isSignedIn, getCloudConfig } from '../lib/cloud'
 import { runSync } from '../lib/sync-engine'
 import { useRefresh, useI18n, useToast } from '../lib/app-context'
@@ -57,7 +60,7 @@ function viewerId(): string {
   }
 }
 
-export function TripCollab({ tripId }: { tripId: string }) {
+export function TripCollab({ tripId, tripTitle = '' }: { tripId: string; tripTitle?: string }) {
   const { tr } = useI18n()
   const toast = useToast()
   const { bump } = useRefresh()
@@ -66,6 +69,9 @@ export function TripCollab({ tripId }: { tripId: string }) {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<Comment | null>(null)
+  const [pendingPollDelete, setPendingPollDelete] = useState<Poll | null>(null)
+  const [summary, setSummary] = useState('')
+  const [summaryBusy, setSummaryBusy] = useState(false)
   const [pollOpen, setPollOpen] = useState(false)
   const [question, setQuestion] = useState('')
   const [optionTexts, setOptionTexts] = useState<string[]>(['', ''])
@@ -146,6 +152,30 @@ export function TripCollab({ tripId }: { tripId: string }) {
     await closePoll(poll.id)
     bump()
     toast(tr('投票已结束'))
+  }
+
+  const summarize = async () => {
+    if (summaryBusy || (comments.length === 0 && polls.length === 0)) return
+    setSummaryBusy(true)
+    try {
+      const pollLines = polls.map((poll) => {
+        const options = poll.options
+          .map((option) => `${option.text} ${option.votes.length} 票`)
+          .join(' / ')
+        return `${poll.question}：${options}${poll.closed ? '（已结束）' : ''}`
+      })
+      setSummary(
+        await summarizeCollaboration({
+          tripTitle,
+          comments: comments.map((comment) => comment.text),
+          polls: pollLines,
+        }),
+      )
+    } catch (error) {
+      toast(error instanceof Error ? error.message : tr('总结失败，稍后再试'))
+    } finally {
+      setSummaryBusy(false)
+    }
   }
 
   const resetPollForm = () => {
@@ -264,15 +294,45 @@ export function TripCollab({ tripId }: { tripId: string }) {
             <ChatCircleDots size={16} />
             {tr('旅伴投票')}
           </h2>
-          <button
-            type="button"
-            onClick={() => setPollOpen(true)}
-            className="press inline-flex items-center gap-1 rounded-full border border-line px-2.5 py-1 text-caption text-ink-2 hover:text-ink"
-          >
-            <Plus size={12} weight="bold" />
-            {tr('发起投票')}
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void summarize()}
+              disabled={summaryBusy || (comments.length === 0 && polls.length === 0)}
+              className="press inline-flex items-center gap-1 rounded-full border border-line px-2.5 py-1 text-caption text-ink-2 hover:text-ink disabled:opacity-50"
+            >
+              <Sparkle size={12} weight="fill" />
+              {summaryBusy ? tr('总结中…') : tr('AI 总结')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPollOpen(true)}
+              className="press inline-flex items-center gap-1 rounded-full border border-line px-2.5 py-1 text-caption text-ink-2 hover:text-ink"
+            >
+              <Plus size={12} weight="bold" />
+              {tr('发起投票')}
+            </button>
+          </div>
         </div>
+
+        {summary ? (
+          <div className="mt-3 rounded-xl border border-accent/25 bg-accent-soft/40 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1 text-caption font-medium text-accent">
+                <Sparkle size={12} weight="fill" />
+                {tr('AI 协作总结')}
+              </span>
+              <button
+                type="button"
+                className="press text-caption text-ink-3 hover:text-ink"
+                onClick={() => setSummary('')}
+              >
+                {tr('收起')}
+              </button>
+            </div>
+            <p className="mt-1.5 whitespace-pre-line text-body-sm leading-6 text-ink-2">{summary}</p>
+          </div>
+        ) : null}
 
         <div className="mt-3 space-y-3">
           {polls.length === 0 ? (
@@ -290,19 +350,31 @@ export function TripCollab({ tripId }: { tripId: string }) {
                 <div key={poll.id} className="rounded-2xl border border-line bg-surface p-3.5">
                   <div className="flex items-start justify-between gap-2">
                     <p className="min-w-0 text-body font-medium leading-5 text-ink">{poll.question}</p>
-                    {poll.closed ? (
-                      <span className="shrink-0 rounded-full bg-paper-2 px-2 py-0.5 text-caption text-ink-3">
-                        {tr('已结束')}
-                      </span>
-                    ) : mine ? (
-                      <button
-                        type="button"
-                        onClick={() => void endPoll(poll)}
-                        className="press shrink-0 rounded-full border border-line px-2 py-0.5 text-caption text-ink-2 hover:text-ink"
-                      >
-                        {tr('结束投票')}
-                      </button>
-                    ) : null}
+                    <div className="flex shrink-0 items-center gap-1">
+                      {poll.closed ? (
+                        <span className="rounded-full bg-paper-2 px-2 py-0.5 text-caption text-ink-3">
+                          {tr('已结束')}
+                        </span>
+                      ) : mine ? (
+                        <button
+                          type="button"
+                          onClick={() => void endPoll(poll)}
+                          className="press rounded-full border border-line px-2 py-0.5 text-caption text-ink-2 hover:text-ink"
+                        >
+                          {tr('结束投票')}
+                        </button>
+                      ) : null}
+                      {mine ? (
+                        <button
+                          type="button"
+                          aria-label={tr('删除投票')}
+                          className="press rounded-full p-1 text-ink-3 hover:text-danger"
+                          onClick={() => setPendingPollDelete(poll)}
+                        >
+                          <Trash size={13} />
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
                   <p className="mt-1 text-caption text-ink-3">{tr('共 {n} 票', { n: total })}</p>
 
@@ -432,6 +504,21 @@ export function TripCollab({ tripId }: { tripId: string }) {
           </div>
         </div>
       </Sheet>
+
+      <ConfirmDialog
+        open={Boolean(pendingPollDelete)}
+        title={tr('删除这个投票？')}
+        message={tr('删除后所有旅伴都会看不到这个投票，结果也无法恢复。')}
+        onClose={() => setPendingPollDelete(null)}
+        onConfirm={() => {
+          if (pendingPollDelete) {
+            void deletePoll(pendingPollDelete.id).then(() => {
+              setPendingPollDelete(null)
+              bump()
+            })
+          }
+        }}
+      />
 
       <ConfirmDialog
         open={Boolean(pendingDelete)}

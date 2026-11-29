@@ -59,7 +59,13 @@ import {
   PLAN_TEMPLATES,
 } from '../lib/repo'
 import { useLoader } from '../lib/hooks'
-import { answerTripQuestion, generatePlan, generatePackingList } from '../lib/ai'
+import {
+  analyzeTripSpending,
+  answerTripQuestion,
+  generatePlan,
+  generatePackingList,
+  suggestPlanAdjustments,
+} from '../lib/ai'
 import {
   deleteCloudPhoto,
   isSignedIn,
@@ -794,6 +800,7 @@ export function TripDetailPage({ tripId, tab }: { tripId: string; tab: TabKey })
 
             {tab === 'ledger' ? (
               <LedgerTab
+                trip={trip}
                 expenses={expenses}
                 total={total}
                 stats={stats}
@@ -838,7 +845,7 @@ export function TripDetailPage({ tripId, tab }: { tripId: string; tab: TabKey })
               />
             ) : null}
 
-            {tab === 'collab' ? <TripCollab tripId={tripId} /> : null}
+            {tab === 'collab' ? <TripCollab tripId={tripId} tripTitle={trip.title} /> : null}
           </div>
         </div>
 
@@ -1164,11 +1171,44 @@ export function TripDetailPage({ tripId, tab }: { tripId: string; tab: TabKey })
 
 /* ---------------- 日程 ---------------- */
 
-function PlanHealthCard({ plans, dayCount }: { plans: Plan[]; dayCount: number }) {
+function PlanHealthCard({
+  plans,
+  dayCount,
+  destination,
+}: {
+  plans: Plan[]
+  dayCount: number
+  destination: string
+}) {
   const { tr } = useI18n()
   const [open, setOpen] = useState(false)
   const health = useMemo(() => planHealth(plans, dayCount), [plans, dayCount])
+  const [advice, setAdvice] = useState('')
+  const [adviceBusy, setAdviceBusy] = useState(false)
+  const [adviceError, setAdviceError] = useState('')
   if (!health) return null
+
+  const askAdvice = async () => {
+    if (adviceBusy) return
+    setAdviceBusy(true)
+    setAdviceError('')
+    try {
+      setAdvice(
+        await suggestPlanAdjustments({
+          destination,
+          days: dayCount,
+          issues: health.issues.map(
+            (issue) =>
+              `${issue.dayIndex ? `第 ${issue.dayIndex} 天` : '整体'}：${issue.title}，${issue.detail}`,
+          ),
+        }),
+      )
+    } catch (error) {
+      setAdviceError(error instanceof Error ? error.message : tr('生成建议失败'))
+    } finally {
+      setAdviceBusy(false)
+    }
+  }
 
   const tone =
     health.score >= 85
@@ -1247,9 +1287,30 @@ function PlanHealthCard({ plans, dayCount }: { plans: Plan[]; dayCount: number }
               ))}
             </ul>
           )}
-          <p className="mt-2.5 text-caption text-ink-3">
-            {tr('只做提醒，不会改动你的日程。')}
-          </p>
+          <p className="mt-2.5 text-caption text-ink-3">{tr('只做提醒，不会改动你的日程。')}</p>
+          {health.issues.length > 0 ? (
+            <div className="mt-2.5">
+              <button
+                type="button"
+                className="btn-ghost h-8 px-3 text-note"
+                disabled={adviceBusy}
+                onClick={() => void askAdvice()}
+              >
+                <Sparkle size={12} weight="fill" />
+                {adviceBusy ? tr('生成建议中…') : tr('AI 给调整建议')}
+              </button>
+              {adviceError ? (
+                <p className="mt-2 rounded-xl bg-danger/10 px-3 py-2 text-caption text-danger">
+                  {adviceError}
+                </p>
+              ) : null}
+              {advice ? (
+                <p className="mt-2 whitespace-pre-line rounded-xl border border-accent/25 bg-accent-soft/40 p-3 text-body-sm leading-6 text-ink-2">
+                  {advice}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -1334,7 +1395,7 @@ function PlanTab({
         </button>
       ) : null}
 
-      <PlanHealthCard plans={plans} dayCount={dayCount} />
+      <PlanHealthCard plans={plans} dayCount={dayCount} destination={destination} />
 
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2 text-note text-ink-3">
@@ -1766,6 +1827,7 @@ function TimelineTab({
 /* ---------------- 账本 ---------------- */
 
 function LedgerTab({
+  trip,
   expenses,
   total,
   stats,
@@ -1773,6 +1835,7 @@ function LedgerTab({
   onAdd,
   onOpen,
 }: {
+  trip: Trip
   expenses: Expense[]
   total: number
   stats: ReturnType<typeof categoryStats>
@@ -1782,6 +1845,39 @@ function LedgerTab({
 }) {
   const { tr } = useI18n()
   const settlement = useMemo(() => settleExpenses(expenses, members), [expenses, members])
+  const [insight, setInsight] = useState('')
+  const [insightBusy, setInsightBusy] = useState(false)
+  const [insightError, setInsightError] = useState('')
+
+  const analyze = async () => {
+    if (insightBusy || expenses.length === 0) return
+    setInsightBusy(true)
+    setInsightError('')
+    try {
+      const categories = stats
+        .map(
+          (stat) =>
+            `${tr(CATEGORY_LABEL[stat.category])} ¥${formatMoney(stat.amount)}（${stat.ratio}%）`,
+        )
+        .join('、')
+      setInsight(
+        await analyzeTripSpending({
+          title: trip.title,
+          destination: trip.destination,
+          days: tripDayCount(trip.startDate, trip.endDate),
+          total,
+          budget: trip.budget || 0,
+          categories,
+          count: expenses.length,
+        }),
+      )
+    } catch (error) {
+      setInsightError(error instanceof Error ? error.message : tr('分析失败，稍后再试'))
+    } finally {
+      setInsightBusy(false)
+    }
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex items-end justify-between gap-3 border-b border-line pb-3">
@@ -1792,11 +1888,38 @@ function LedgerTab({
             {formatMoney(total)}
           </p>
         </div>
-        <button type="button" className="btn-ghost h-8 px-3 text-note" onClick={onAdd}>
-          <Wallet size={13} />
-          {tr('记一笔')}
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            className="btn-ghost h-8 px-2.5 text-note"
+            disabled={insightBusy || expenses.length === 0}
+            onClick={() => void analyze()}
+          >
+            <Sparkle size={13} weight="fill" />
+            {insightBusy ? tr('分析中…') : tr('AI 分析')}
+          </button>
+          <button type="button" className="btn-ghost h-8 px-3 text-note" onClick={onAdd}>
+            <Wallet size={13} />
+            {tr('记一笔')}
+          </button>
+        </div>
       </div>
+
+      {insightError ? (
+        <p className="rounded-xl bg-danger/10 px-3 py-2 text-caption leading-5 text-danger">
+          {insightError}
+        </p>
+      ) : null}
+
+      {insight ? (
+        <section className="rounded-2xl border border-accent/25 bg-accent-soft/40 p-3.5">
+          <div className="flex items-center gap-1.5 text-caption font-medium text-accent">
+            <Sparkle size={13} weight="fill" />
+            {tr('AI 花费观察')}
+          </div>
+          <p className="mt-2 whitespace-pre-line text-body-sm leading-6 text-ink-2">{insight}</p>
+        </section>
+      ) : null}
 
       {settlement ? (
         <section className="space-y-2.5 rounded-2xl border border-line bg-surface p-3.5">

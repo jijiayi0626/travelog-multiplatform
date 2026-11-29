@@ -444,6 +444,12 @@ async function handleAdminUsers(request, env, url) {
             la.ip AS last_ip, la.user_agent AS last_user_agent, la.country AS last_country,
             la.region AS last_region, la.city AS last_city, la.colo AS last_colo,
             la.created_at AS last_login_at,
+            (SELECT t.ip FROM user_tokens t
+              WHERE t.user_id = u.id AND t.ip IS NOT NULL AND t.ip != ''
+              ORDER BY COALESCE(t.last_seen_at, t.created_at) DESC LIMIT 1) AS token_ip,
+            (SELECT t.user_agent FROM user_tokens t
+              WHERE t.user_id = u.id AND t.user_agent IS NOT NULL AND t.user_agent != ''
+              ORDER BY COALESCE(t.last_seen_at, t.created_at) DESC LIMIT 1) AS token_user_agent,
             (SELECT COUNT(*) FROM entities e WHERE e.user_id = u.id AND e.deleted = 0) AS entity_count,
             (SELECT COUNT(*) FROM photos p WHERE p.user_id = u.id) AS photo_count,
             (SELECT COALESCE(SUM(size), 0) FROM photos p WHERE p.user_id = u.id) AS photo_bytes,
@@ -488,8 +494,8 @@ async function handleAdminUsers(request, env, url) {
         avatarBytes: row.avatar_bytes || 0,
         membership: membershipPayload(row.membership_expires_at),
         lastLoginAt: row.last_login_at || 0,
-        lastIp: row.last_ip || '',
-        lastUserAgent: row.last_user_agent || '',
+        lastIp: row.last_ip || row.token_ip || '',
+        lastUserAgent: row.last_user_agent || row.token_user_agent || '',
         lastCountry: row.last_country || '',
         lastRegion: row.last_region || '',
         lastCity: row.last_city || '',
@@ -1060,18 +1066,27 @@ async function requireUser(request, env) {
     .bind(token)
     .first()
   if (row) {
-    await env.DB.prepare('UPDATE user_tokens SET last_seen_at = ? WHERE token = ?')
-      .bind(Date.now(), token)
+    const info = clientInfo(request)
+    await env.DB.prepare(
+      `UPDATE user_tokens
+       SET last_seen_at = ?,
+           ip = CASE WHEN ip IS NULL OR ip = '' THEN ? ELSE ip END,
+           user_agent = CASE WHEN user_agent IS NULL OR user_agent = '' THEN ? ELSE user_agent END
+       WHERE token = ?`,
+    )
+      .bind(Date.now(), info.ip, info.userAgent, token)
       .run()
   } else {
     // 兼容升级前签发的旧 token：命中后自动登记为多设备令牌
     row = await env.DB.prepare(`${select} WHERE u.token = ?`).bind(token).first()
     if (row) {
       const now = Date.now()
+      const info = clientInfo(request)
       await env.DB.prepare(
-        `INSERT OR IGNORE INTO user_tokens (token, user_id, created_at, last_seen_at) VALUES (?, ?, ?, ?)`,
+        `INSERT OR IGNORE INTO user_tokens (token, user_id, created_at, last_seen_at, ip, user_agent)
+         VALUES (?, ?, ?, ?, ?, ?)`,
       )
-        .bind(token, row.id, now, now)
+        .bind(token, row.id, now, now, info.ip, info.userAgent)
         .run()
     }
   }
@@ -1942,10 +1957,10 @@ async function callEndpoint(env, endpoint, messages, temperature, options = {}) 
     })
 
   let response = await send(body)
-  if (response.status === 400) {
+  if (response.status === 400 || response.status === 422) {
     // 少数服务商不认识 reasoning_effort，去掉后重试一次
     const detail = await response.clone().text().catch(() => '')
-    if (/reasoning_effort|unknown|unsupported|invalid/i.test(detail)) {
+    if (/reasoning_effort|unknown|unsupported|invalid|unrecognized|extra/i.test(detail)) {
       delete body.reasoning_effort
       response = await send(body)
     }

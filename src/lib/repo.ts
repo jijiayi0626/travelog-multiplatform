@@ -1078,13 +1078,14 @@ export async function searchAll(query: string): Promise<SearchResult[]> {
   }
 
   for (const comment of comments) {
-    const score = scoreOf(comment.text, q)
+    const text = comment.text || ''
+    const score = scoreOf(text, q)
     if (score > 0) {
       results.push({
         kind: 'comment',
         id: comment.id,
         tripId: comment.tripId,
-        title: comment.text.slice(0, 32),
+        title: text.slice(0, 32),
         subtitle: `${tripTitle.get(comment.tripId) ?? '旅程'} · 旅伴评论`,
         score,
       })
@@ -1092,9 +1093,10 @@ export async function searchAll(query: string): Promise<SearchResult[]> {
   }
 
   for (const poll of polls) {
+    const options = poll.options || []
     const score = Math.max(
       scoreOf(poll.question, q),
-      scoreOf(poll.options.map((option) => option.text).join(' '), q),
+      scoreOf(options.map((option) => option.text).join(' '), q),
     )
     if (score > 0) {
       results.push({
