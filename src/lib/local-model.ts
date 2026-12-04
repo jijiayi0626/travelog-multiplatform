@@ -141,101 +141,113 @@ export interface ModelProgress {
   total: number
 }
 
-interface RuntimeState {
-  modelId: string
-  generator: unknown
+type ProgressCallback = (item: ModelProgress) => void
+
+type WorkerResponse =
+  | { type: 'progress'; id: number; progress: ModelProgress }
+  | { type: 'ready'; id: number }
+  | { type: 'result'; id: number; text: string }
+  | { type: 'disposed'; id: number }
+  | { type: 'error'; id: number; message: string }
+
+interface PendingRequest {
+  resolve: (value: unknown) => void
+  reject: (error: Error) => void
+  onProgress?: ProgressCallback
 }
 
-let runtime: RuntimeState | null = null
-let loadingPromise: Promise<unknown> | null = null
+let worker: Worker | null = null
+let workerModelId = ''
+let loadingPromise: Promise<void> | null = null
 let loadingModelId = ''
-
-type ProgressCallback = (item: ModelProgress) => void
+let requestSeq = 0
+const pending = new Map<number, PendingRequest>()
 
 function pickOption(modelId: string): LocalModelOption {
   return LOCAL_MODELS.find((item) => item.id === modelId) || LOCAL_MODELS[0]
 }
 
-/** 加载模型（首次会下载并缓存）；并发调用复用同一个 Promise */
+function rejectPending(message: string) {
+  for (const item of pending.values()) item.reject(new Error(message))
+  pending.clear()
+}
+
+function ensureWorker(): Worker {
+  if (worker) return worker
+  worker = new Worker(new URL('../workers/local-model.worker.ts', import.meta.url), {
+    type: 'module',
+  })
+  worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
+    const data = event.data
+    const item = pending.get(data.id)
+    if (!item) return
+    if (data.type === 'progress') {
+      item.onProgress?.(data.progress)
+      return
+    }
+    pending.delete(data.id)
+    if (data.type === 'error') item.reject(new Error(data.message))
+    else item.resolve(data)
+  }
+  worker.onerror = (event) => {
+    event.preventDefault()
+    rejectPending(event.message || '本地模型运行失败')
+    worker?.terminate()
+    worker = null
+    workerModelId = ''
+  }
+  return worker
+}
+
+function request<T>(message: Record<string, unknown>, onProgress?: ProgressCallback): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const id = ++requestSeq
+    pending.set(id, {
+      resolve: resolve as (value: unknown) => void,
+      reject,
+      onProgress,
+    })
+    ensureWorker().postMessage({ ...message, id })
+  })
+}
+
+/** 加载模型（首次会下载并缓存）；推理在 Worker 中进行，不阻塞界面 */
 export async function loadLocalModel(
   modelId: string,
   onProgress?: ProgressCallback,
-): Promise<unknown> {
-  if (runtime?.modelId === modelId) return runtime.generator
+): Promise<void> {
+  if (workerModelId === modelId) return
   if (loadingPromise && loadingModelId === modelId) return loadingPromise
   const option = pickOption(modelId)
   const prefs = getModelPrefs()
+  const source = sourceOption(prefs.source)
   loadingModelId = modelId
-  loadingPromise = (async () => {
-    const { pipeline, env } = await import('@huggingface/transformers')
-    env.allowLocalModels = false
-    env.useBrowserCache = true
-    const source = sourceOption(prefs.source)
-    env.remoteHost = source.host
-    env.remotePathTemplate = source.path
-    try {
-      const backends = env.backends as unknown as {
-        onnx?: { wasm?: { numThreads?: number; wasmPaths?: unknown } }
-      }
-      if (backends?.onnx) {
-        backends.onnx.wasm = backends.onnx.wasm || {}
-        backends.onnx.wasm.numThreads = 1
-        // 运行时不打进 APK，首次使用本地模型时从旅记 CDN 拉取并缓存
-        backends.onnx.wasm.wasmPaths = {
-          'ort-wasm-simd-threaded.jsep.wasm': RUNTIME_WASM_URL,
-        }
-      }
-    } catch {
-      /* 不同版本结构不同，忽略 */
-    }
-
-    const files = new Map<string, { loaded: number; total: number }>()
-    const generator = await pipeline('text-generation', option.repo, {
+  loadingPromise = request<void>(
+    {
+      type: 'load',
+      repo: option.repo,
       dtype: option.dtype,
-      device: 'wasm',
-      progress_callback: (event: unknown) => {
-        if (!onProgress) return
-        const info = event as {
-          status?: string
-          file?: string
-          progress?: number
-          loaded?: number
-          total?: number
-        }
-        const file = info.file || ''
-        if (file && (info.status === 'progress' || info.status === 'done')) {
-          files.set(file, { loaded: info.loaded || 0, total: info.total || 0 })
-        }
-        let loaded = 0
-        let total = 0
-        for (const item of files.values()) {
-          loaded += item.loaded
-          total += item.total
-        }
-        const percent =
-          typeof info.progress === 'number'
-            ? info.progress
-            : total > 0
-              ? (loaded / total) * 100
-              : 0
-        onProgress({
-          file,
-          percent: Math.max(0, Math.min(100, percent)),
-          loaded,
-          total,
-        })
-      },
+      host: source.host,
+      path: source.path,
+      runtimeUrl: RUNTIME_WASM_URL,
+    },
+    onProgress,
+  )
+    .then(() => {
+      workerModelId = modelId
+      markDownloaded(modelId)
     })
-    runtime = { modelId, generator }
-    markDownloaded(modelId)
-    return generator
-  })()
-  try {
-    return await loadingPromise
-  } finally {
-    loadingPromise = null
-    loadingModelId = ''
-  }
+    .catch((error: unknown) => {
+      worker?.terminate()
+      worker = null
+      workerModelId = ''
+      throw error
+    })
+    .finally(() => {
+      loadingPromise = null
+      loadingModelId = ''
+    })
+  return loadingPromise
 }
 
 function formatChat(messages: Array<{ role: string; content: string }>): string {
@@ -255,42 +267,39 @@ export async function generateWithLocalModel(input: {
   history?: Array<{ role: 'user' | 'assistant'; content: string }>
   onProgress?: ProgressCallback
 }): Promise<string> {
-  const generator = (await loadLocalModel(input.modelId, input.onProgress)) as (
-    prompt: string,
-    options?: Record<string, unknown>,
-  ) => Promise<unknown>
+  await loadLocalModel(input.modelId, input.onProgress)
   const messages = [
     { role: 'system', content: input.system },
     ...(input.history || []).slice(-4),
     { role: 'user', content: input.question },
   ]
-  const output = await generator(formatChat(messages), {
-    max_new_tokens: 320,
-    temperature: 0.6,
-    top_p: 0.9,
-    do_sample: true,
-    repetition_penalty: 1.1,
-    return_full_text: false,
+  const result = await request<{ text: string }>({
+    type: 'generate',
+    prompt: formatChat(messages),
+    options: {
+      max_new_tokens: 320,
+      temperature: 0.6,
+      top_p: 0.9,
+      do_sample: true,
+      repetition_penalty: 1.1,
+      return_full_text: false,
+    },
   })
-  const first = Array.isArray(output) ? (output[0] as { generated_text?: string }) : null
-  const text = first?.generated_text ?? (typeof output === 'string' ? output : '')
-  return String(text)
-    .replace(/<\|im_end\|>[\s\S]*$/, '')
-    .replace(/<\|im_start\|>[\s\S]*$/, '')
-    .replace(/^[\s\S]*?<\/think>\s*/i, '')
-    .trim()
+  return result.text
+}
+
+/** 立即停止生成并释放 Worker；下次使用会从缓存重新加载模型 */
+export function cancelLocalModel(): void {
+  rejectPending('已停止生成')
+  worker?.terminate()
+  worker = null
+  workerModelId = ''
+  loadingPromise = null
+  loadingModelId = ''
 }
 
 export async function deleteLocalModel(modelId: string): Promise<void> {
-  try {
-    const generator = runtime?.generator as { dispose?: () => Promise<void> } | undefined
-    if (runtime?.modelId === modelId) {
-      await generator?.dispose?.()
-      runtime = null
-    }
-  } catch {
-    /* 忽略 */
-  }
+  cancelLocalModel()
   try {
     if (typeof caches !== 'undefined') {
       for (const key of await caches.keys()) {

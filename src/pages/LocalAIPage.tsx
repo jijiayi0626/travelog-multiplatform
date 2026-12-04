@@ -7,6 +7,7 @@ import {
   DownloadSimple,
   PaperPlaneTilt,
   Sparkle,
+  Stop,
   Trash,
   WifiSlash,
 } from '@phosphor-icons/react'
@@ -17,6 +18,7 @@ import { localAssistantReply, type LocalAIData } from '../lib/local-ai'
 import {
   LOCAL_MODELS,
   MODEL_SOURCES,
+  cancelLocalModel,
   deleteLocalModel,
   generateWithLocalModel,
   getModelPrefs,
@@ -67,6 +69,8 @@ export function LocalAIPage() {
   const [modelError, setModelError] = useState('')
   const [progress, setProgress] = useState<ModelProgress | null>(null)
   const timerRef = useRef<number | null>(null)
+  const cancelledRef = useRef(false)
+  const askIdRef = useRef(0)
 
   const loader = useCallback(async () => {
     const [trips, footprints, summary] = await Promise.all([listTrips(), listFootprints(), stats()])
@@ -99,6 +103,13 @@ export function LocalAIPage() {
   useEffect(() => {
     setReady(isModelDownloaded(prefs.modelId))
   }, [prefs.modelId])
+
+  // 离开页面时终止 Worker，避免推理在后台继续占用资源
+  useEffect(() => {
+    return () => {
+      cancelLocalModel()
+    }
+  }, [])
 
   const systemPrompt = `你是旅记的离线旅行助手，用简体中文回答，简洁、直接。只根据下面用户数据回答，不要编造没有的行程或花费。\n用户数据：${JSON.stringify(
     data,
@@ -165,6 +176,8 @@ export function LocalAIPage() {
     setMessages((list) => [...list, { id: `u-${(seq += 1)}`, role: 'user', text }])
     setInput('')
     setBusy(true)
+    cancelledRef.current = false
+    const askId = ++askIdRef.current
 
     if (prefs.useModel && ready) {
       void generateWithLocalModel({
@@ -174,10 +187,12 @@ export function LocalAIPage() {
         history,
       })
         .then((reply) => {
+          if (cancelledRef.current || askId !== askIdRef.current) return
           const clean = reply.trim()
           addReply(clean || localAssistantReply(text, data), Boolean(clean))
         })
         .catch(() => {
+          if (cancelledRef.current || askId !== askIdRef.current) return
           addReply(
             `${localAssistantReply(text, data)}\n\n（小模型暂时不可用，已用本地规则回答）`,
           )
@@ -191,7 +206,19 @@ export function LocalAIPage() {
     }, 320)
   }
 
+  const stopGeneration = () => {
+    cancelledRef.current = true
+    askIdRef.current += 1
+    if (timerRef.current) window.clearTimeout(timerRef.current)
+    cancelLocalModel()
+    setBusy(false)
+  }
+
   const reset = () => {
+    cancelLocalModel()
+    cancelledRef.current = true
+    askIdRef.current += 1
+    setBusy(false)
     setMessages([
       {
         id: 'welcome',
@@ -209,7 +236,10 @@ export function LocalAIPage() {
         <div className="flex min-w-0 items-start gap-3">
           <button
             type="button"
-            onClick={() => nav.back()}
+            onClick={() => {
+              cancelLocalModel()
+              nav.back()
+            }}
             className="press mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line text-ink-2 hover:text-ink"
             aria-label={tr('返回')}
           >
@@ -474,14 +504,26 @@ export function LocalAIPage() {
               }
             }}
           />
-          <button
-            type="submit"
-            className="btn-primary h-10 w-10 shrink-0 p-0"
-            disabled={busy || !input.trim()}
-            aria-label={tr('发送')}
-          >
-            <PaperPlaneTilt size={15} weight="fill" />
-          </button>
+          {busy ? (
+            <button
+              type="button"
+              className="btn-ghost h-10 w-10 shrink-0 p-0"
+              onClick={stopGeneration}
+              aria-label={tr('停止生成')}
+              title={tr('停止生成')}
+            >
+              <Stop size={16} weight="fill" />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className="btn-primary h-10 w-10 shrink-0 p-0"
+              disabled={!input.trim()}
+              aria-label={tr('发送')}
+            >
+              <PaperPlaneTilt size={15} weight="fill" />
+            </button>
+          )}
         </form>
         <p className="text-caption leading-4 text-ink-3">
           {prefs.useModel && ready
