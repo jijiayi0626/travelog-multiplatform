@@ -32,6 +32,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+        env:
+          # onnxruntime-node 默认会下载 CUDA 版二进制，CI 上没有 GPU 且该地址会 404
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
       - name: Build web
         run: npm run build
