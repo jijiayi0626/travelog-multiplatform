@@ -14,24 +14,50 @@ export interface LocalModelOption {
 
 export const LOCAL_MODELS: LocalModelOption[] = [
   {
-    id: 'qwen2.5-0.5b',
-    label: 'Qwen2.5 0.5B',
-    repo: 'onnx-community/Qwen2.5-0.5B-Instruct',
-    size: '约 350 MB',
-    note: '中文可用，速度较快，推荐大多数手机',
-    dtype: 'q4',
+    id: 'qwen3-0.6b',
+    label: 'Qwen3 0.6B',
+    repo: 'onnx-community/Qwen3-0.6B-ONNX',
+    size: '约 570 MB',
+    note: '新一代模型，中文和推理更好，推荐',
+    dtype: 'q4f16',
   },
   {
-    id: 'qwen2.5-1.5b',
-    label: 'Qwen2.5 1.5B',
-    repo: 'onnx-community/Qwen2.5-1.5B-Instruct',
-    size: '约 1.1 GB',
-    note: '回答更好，但更慢、更吃内存，建议 8GB 以上',
-    dtype: 'q4',
+    id: 'qwen2.5-0.5b-q4f16',
+    label: 'Qwen2.5 0.5B',
+    repo: 'onnx-community/Qwen2.5-0.5B-Instruct',
+    size: '约 480 MB',
+    note: '更小更快，适合低配手机',
+    dtype: 'q4f16',
   },
 ]
 
-export type ModelSource = 'mirror' | 'official'
+export type ModelSource = 'official' | 'modelscope'
+
+export interface ModelSourceOption {
+  id: ModelSource
+  label: string
+  host: string
+  path: string
+  note: string
+}
+
+/** 下载源：官方源排第一，魔搭 ModelScope 排第二并作为默认（国内更快） */
+export const MODEL_SOURCES: ModelSourceOption[] = [
+  {
+    id: 'official',
+    label: 'HF 官方',
+    host: 'https://huggingface.co/',
+    path: '{model}/resolve/{revision}/',
+    note: '海外网络',
+  },
+  {
+    id: 'modelscope',
+    label: '魔搭 ModelScope',
+    host: 'https://modelscope.cn/models/',
+    path: '{model}/resolve/{revision}/',
+    note: '国内更快',
+  },
+]
 
 export interface ModelPrefs {
   modelId: string
@@ -42,9 +68,13 @@ export interface ModelPrefs {
 const PREFS_KEY = 'travelog.localModelPrefs'
 const DOWNLOADED_KEY = 'travelog.localModelDownloaded'
 const DEFAULT_PREFS: ModelPrefs = {
-  modelId: 'qwen2.5-0.5b',
-  source: 'mirror',
+  modelId: 'qwen3-0.6b',
+  source: 'modelscope',
   useModel: false,
+}
+
+function sourceOption(id: ModelSource): ModelSourceOption {
+  return MODEL_SOURCES.find((item) => item.id === id) || MODEL_SOURCES[1]
 }
 
 export function getModelPrefs(): ModelPrefs {
@@ -52,11 +82,16 @@ export function getModelPrefs(): ModelPrefs {
     const raw = localStorage.getItem(PREFS_KEY)
     if (!raw) return { ...DEFAULT_PREFS }
     const parsed = JSON.parse(raw) as Partial<ModelPrefs>
+    const legacySource = String(parsed.source || '')
     return {
       modelId: LOCAL_MODELS.some((item) => item.id === parsed.modelId)
         ? String(parsed.modelId)
         : DEFAULT_PREFS.modelId,
-      source: parsed.source === 'official' ? 'official' : 'mirror',
+      source: MODEL_SOURCES.some((item) => item.id === parsed.source)
+        ? (parsed.source as ModelSource)
+        : legacySource === 'official'
+          ? 'official'
+          : DEFAULT_PREFS.source,
       useModel: Boolean(parsed.useModel),
     }
   } catch {
@@ -133,9 +168,9 @@ export async function loadLocalModel(
     const { pipeline, env } = await import('@huggingface/transformers')
     env.allowLocalModels = false
     env.useBrowserCache = true
-    env.remoteHost =
-      prefs.source === 'mirror' ? 'https://hf-mirror.com/' : 'https://huggingface.co/'
-    env.remotePathTemplate = '{model}/resolve/{revision}/'
+    const source = sourceOption(prefs.source)
+    env.remoteHost = source.host
+    env.remotePathTemplate = source.path
     try {
       const wasm = (env.backends as unknown as { onnx?: { wasm?: { numThreads?: number } } })
         ?.onnx?.wasm
@@ -232,6 +267,7 @@ export async function generateWithLocalModel(input: {
   return String(text)
     .replace(/<\|im_end\|>[\s\S]*$/, '')
     .replace(/<\|im_start\|>[\s\S]*$/, '')
+    .replace(/^[\s\S]*?<\/think>\s*/i, '')
     .trim()
 }
 

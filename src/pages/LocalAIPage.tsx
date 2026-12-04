@@ -16,6 +16,7 @@ import { useLoader } from '../lib/hooks'
 import { localAssistantReply, type LocalAIData } from '../lib/local-ai'
 import {
   LOCAL_MODELS,
+  MODEL_SOURCES,
   deleteLocalModel,
   generateWithLocalModel,
   getModelPrefs,
@@ -125,7 +126,7 @@ export function LocalAIPage() {
       setModelError(
         error instanceof Error
           ? error.message
-          : '下载失败，请检查网络或切换到官方源后重试',
+          : '下载失败，请检查网络或切换下载源后重试',
       )
     } finally {
       setModelBusy(false)
@@ -292,24 +293,20 @@ export function LocalAIPage() {
             <div className="flex items-center justify-between gap-2">
               <span className="text-caption text-ink-3">{tr('下载源')}</span>
               <div className="flex gap-1">
-                {(
-                  [
-                    ['mirror', 'HF 镜像'],
-                    ['official', '官方源'],
-                  ] as const
-                ).map(([key, label]) => (
+                {MODEL_SOURCES.map((source) => (
                   <button
-                    key={key}
+                    key={source.id}
                     type="button"
-                    onClick={() => savePrefs({ source: key })}
+                    onClick={() => savePrefs({ source: source.id })}
                     className={cn(
                       'press rounded-full border px-2.5 py-1 text-caption',
-                      prefs.source === key
+                      prefs.source === source.id
                         ? 'border-accent bg-accent/10 text-accent'
                         : 'border-line text-ink-2',
                     )}
+                    title={source.note}
                   >
-                    {tr(label)}
+                    {tr(source.label)}
                   </button>
                 ))}
               </div>
@@ -346,7 +343,12 @@ export function LocalAIPage() {
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-caption text-ink-3">
                   <span className="truncate">{progress.file || tr('准备下载…')}</span>
-                  <span className="tabular-nums">{Math.round(progress.percent)}%</span>
+                  <span className="tabular-nums">
+                    {progress.total > 0
+                      ? `${Math.round(progress.loaded / 1048576)} / ${Math.round(progress.total / 1048576)} MB · `
+                      : ''}
+                    {Math.round(progress.percent)}%
+                  </span>
                 </div>
                 <div className="h-1.5 overflow-hidden rounded-full bg-paper-2">
                   <div
