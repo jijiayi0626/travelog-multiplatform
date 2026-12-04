@@ -846,6 +846,10 @@ export function adminLaunchStats(days = 30): Promise<LaunchStats> {
   return adminApi(`/admin/launches?days=${days}`)
 }
 
+export function adminEnrichLaunches(): Promise<{ ok: boolean; checked: number; updated: number }> {
+  return adminApi('/admin/launches/enrich', { method: 'POST' })
+}
+
 export function adminOverview(): Promise<AdminOverview> {
   return adminApi('/admin/overview')
 }

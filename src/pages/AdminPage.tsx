@@ -34,6 +34,7 @@ import {
   adminListPhotos,
   adminListUserDevices,
   adminListUsers,
+  adminEnrichLaunches,
   adminLaunchStats,
   adminLogin,
   adminLogout,
@@ -106,6 +107,8 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
   const [launchStats, setLaunchStats] = useState<LaunchStats | null>(null)
   const [launchDays, setLaunchDays] = useState(30)
   const [launchLoading, setLaunchLoading] = useState(false)
+  const [enrichBusy, setEnrichBusy] = useState(false)
+  const [launchNotice, setLaunchNotice] = useState('')
 
   const signedIn = Boolean(session?.token)
 
@@ -695,6 +698,26 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
                 >
                   {launchLoading ? tr('加载中…') : tr('刷新')}
                 </button>
+                <button
+                  type="button"
+                  className="chip px-2.5 py-1 text-caption"
+                  disabled={enrichBusy}
+                  onClick={() => {
+                    if (enrichBusy) return
+                    setEnrichBusy(true)
+                    void adminEnrichLaunches()
+                      .then(async (result) => {
+                        await loadLaunches(launchDays)
+                        setLaunchNotice(
+                          tr('已补全 {n} 条启动记录的地区', { n: result.updated }),
+                        )
+                      })
+                      .catch(handleError)
+                      .finally(() => setEnrichBusy(false))
+                  }}
+                >
+                  {enrichBusy ? tr('补全中…') : tr('补全街道')}
+                </button>
               </div>
             </div>
 
@@ -798,6 +821,8 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
             ) : launchLoading ? (
               <SkeletonList rows={3} />
             ) : null}
+
+            {launchNotice ? <p className="text-caption text-accent">{launchNotice}</p> : null}
 
             <GeoTestCard onError={handleError} />
           </section>

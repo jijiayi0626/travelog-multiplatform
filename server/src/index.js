@@ -136,6 +136,8 @@ function clientInfo(request) {
     country: cf.country || '',
     region: cf.region || cf.regionCode || '',
     city: cf.city || '',
+    latitude: Number(cf.latitude) || 0,
+    longitude: Number(cf.longitude) || 0,
     colo: cf.colo || '',
     asn: Number(cf.asn) || 0,
   }
@@ -463,23 +465,70 @@ async function ipLocate(ip) {
   }
 }
 
+/** 用城市名做前向地理编码，拿到城市中心坐标后再反查街道 */
+async function photonLookupCity(city, region, country) {
+  const query = [city, region, country].filter(Boolean).join(', ')
+  if (!query) return null
+  try {
+    const params = new URLSearchParams({ q: query, limit: '1' })
+    const response = await fetch(`https://photon.komoot.io/api/?${params.toString()}`, {
+      headers: { 'User-Agent': 'Travelog/1.9 (personal travel diary)' },
+      signal: AbortSignal.timeout(6000),
+      cf: { cacheTtl: 86400 },
+    })
+    if (!response.ok) return null
+    const data = await response.json()
+    const feature = data?.features?.[0]
+    const coordinates = feature?.geometry?.coordinates
+    if (!Array.isArray(coordinates) || coordinates.length < 2) return null
+    const lon = Number(coordinates[0])
+    const lat = Number(coordinates[1])
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null
+    const geo = await photonReverse(lat, lon)
+    return geo ? { ...geo, latitude: lat, longitude: lon } : null
+  } catch {
+    return null
+  }
+}
+
 /** 后台补全启动记录的地区 / 街道：先逆地理坐标，没有坐标再用 IP 粗略定位 */
 async function enrichLaunchRecord(env, id, point, info) {
   let target = point
   if (!target) {
+    if (info.latitude && info.longitude) {
+      target = { lat: info.latitude, lon: info.longitude }
+    }
+  }
+  if (!target) {
     const located = await ipLocate(info.ip)
-    if (!located) return
-    target = { lat: located.lat, lon: located.lon }
+    if (located) {
+      target = { lat: located.lat, lon: located.lon }
+      await env.DB.prepare(
+        `UPDATE app_launches
+         SET city = COALESCE(NULLIF(city, ''), ?),
+             region = COALESCE(NULLIF(region, ''), ?),
+             country = COALESCE(NULLIF(country, ''), ?)
+         WHERE id = ?`,
+      )
+        .bind(located.city, located.region, located.country, id)
+        .run()
+        .catch(() => {})
+    }
+  }
+  if (!target) {
+    // 最后用 Cloudflare 已知的城市做前向地理编码，至少落到城市中心的街道
+    const geo = await photonLookupCity(info.city, info.region, info.country)
+    if (!geo) return
     await env.DB.prepare(
       `UPDATE app_launches
-       SET city = COALESCE(NULLIF(city, ''), ?),
-           region = COALESCE(NULLIF(region, ''), ?),
-           country = COALESCE(NULLIF(country, ''), ?)
+       SET latitude = ?, longitude = ?, street = COALESCE(NULLIF(?, ''), street),
+           area_label = COALESCE(NULLIF(?, ''), area_label)
        WHERE id = ?`,
     )
-      .bind(located.city, located.region, located.country, id)
+      .bind(geo.latitude, geo.longitude, geo.street || '', geo.areaLabel || '', id)
       .run()
       .catch(() => {})
+    return
   }
   const geo = await photonReverse(target.lat, target.lon)
   if (!geo) {
@@ -605,6 +654,42 @@ async function handleAppLaunch(request, env, ctx) {
   }
 
   return json({ ok: true, valid: Boolean(valid) }, 200, env, request)
+}
+
+/** 后台一键补全：把最近没有街道的启动记录重新解析一次 */
+async function handleAdminLaunchEnrich(request, env) {
+  await requireAdmin(request, env)
+  const rows = await env.DB.prepare(
+    `SELECT id, ip, city, region, country, latitude, longitude
+     FROM app_launches
+     WHERE street IS NULL OR street = ''
+     ORDER BY created_at DESC
+     LIMIT 8`,
+  ).all()
+  const list = rows.results || []
+  let updated = 0
+  for (let index = 0; index < list.length; index += 3) {
+    const batch = list.slice(index, index + 3)
+    await Promise.all(
+      batch.map(async (row) => {
+        const point =
+          row.latitude && row.longitude
+            ? { lat: row.latitude, lon: row.longitude }
+            : null
+        const info = {
+          ip: row.ip || '',
+          city: row.city || '',
+          region: row.region || '',
+          country: row.country || '',
+          latitude: row.latitude || 0,
+          longitude: row.longitude || 0,
+        }
+        await enrichLaunchRecord(env, row.id, point, info)
+        updated += 1
+      }),
+    )
+  }
+  return json({ ok: true, checked: list.length, updated }, 200, env, request)
 }
 
 /** 后台启动统计：有效启动次数、独立 IP、按天趋势与最近记录 */
@@ -3285,6 +3370,7 @@ async function handleApi(request, env, url, ctx) {
   if (route === 'POST /api/admin/password') return await handleAdminPassword(request, env)
   if (route === 'GET /api/admin/overview') return await handleAdminOverview(request, env)
   if (route === 'GET /api/admin/launches') return await handleAdminLaunches(request, env, url)
+  if (route === 'POST /api/admin/launches/enrich') return await handleAdminLaunchEnrich(request, env)
   if (route === 'GET /api/admin/users') return await handleAdminUsers(request, env, url)
   if (route === 'GET /api/admin/settings') return await handleAdminSettingsGet(request, env)
   if (route === 'PUT /api/admin/settings') return await handleAdminSettingsPut(request, env)

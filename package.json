@@ -1,7 +1,7 @@
 {
   "name": "travelog-web",
   "private": true,
-  "version": "0.0.3.0-beta.10",
+  "version": "0.0.3.0-beta.11",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -16,6 +16,7 @@
     "ios:open": "cap open ios"
   },
   "dependencies": {
+    "@animateicons/react": "^0.13.1",
     "@capacitor-community/speech-recognition": "^7.0.1",
     "@capacitor/android": "^7.4.4",
     "@capacitor/app": "^7.1.2",
@@ -28,6 +29,7 @@
     "@capacitor/local-notifications": "^7.0.7",
     "@capacitor/share": "^7.0.4",
     "@fontsource-variable/geist": "^5.2.8",
+    "@huggingface/transformers": "^3.8.1",
     "@phosphor-icons/react": "^2.1.10",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

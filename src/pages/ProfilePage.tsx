@@ -1053,7 +1053,21 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean }) {
           <button type="button" className="chip px-2.5 py-1 text-caption" onClick={setHomeLocation}>
             {autoCheckin.homeLat != null ? '重新设置常驻地' : '把当前位置设为常驻地'}
           </button>
+          <button
+            type="button"
+            className="chip px-2.5 py-1 text-caption"
+            disabled={geoTestBusy}
+            onClick={() => void testGeo()}
+          >
+            {geoTestBusy ? '定位中…' : '测试当前街道'}
+          </button>
         </div>
+        {geoTestResult ? (
+          <p className="rounded-lg bg-paper-2/70 px-2.5 py-2 text-caption leading-5 text-ink-2">
+            {geoTestResult.street ? `当前命中：${geoTestResult.street}` : '已定位，但没有解析到街道'}
+            {geoTestResult.areaLabel ? ` · ${geoTestResult.areaLabel}` : ''}
+          </p>
+        ) : null}
         {autoCheckin.enabled ? (
           <div className="rounded-xl bg-paper-2/60 p-3 text-caption leading-4 text-ink-3">
             <p>
