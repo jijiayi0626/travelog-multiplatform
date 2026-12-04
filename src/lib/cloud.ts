@@ -820,6 +820,8 @@ export interface LaunchRecord {
   id: number
   userId: string
   ip: string
+  ipV4: string
+  ipV6: string
   userAgent: string
   platform: string
   appVersion: string
@@ -830,6 +832,10 @@ export interface LaunchRecord {
   areaLabel: string
   latitude: number | null
   longitude: number | null
+  ipStreet: string
+  ipAreaLabel: string
+  ipLatitude: number | null
+  ipLongitude: number | null
   colo: string
   valid: boolean
   createdAt: number

@@ -122,22 +122,38 @@ function checkPassword(password) {
   return value
 }
 
-/** 客户端信息：IP、浏览器、Cloudflare 地区，用于登录审计 */
+/** 客户端信息：同时记录 IPv4 / IPv6、浏览器与 Cloudflare 地区文本 */
+function ipKind(ip) {
+  if (!ip) return ''
+  if (ip.includes(':')) return 'v6'
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(ip) ? 'v4' : ''
+}
+
+function collectIps(request) {
+  const header = request.headers
+  const candidates = [
+    header.get('cf-connecting-ip'),
+    header.get('x-real-ip'),
+    ...String(header.get('x-forwarded-for') || '').split(','),
+  ]
+    .map((value) => String(value || '').trim())
+    .filter(Boolean)
+  const ipV4 = candidates.find((ip) => ipKind(ip) === 'v4') || ''
+  const ipV6 = candidates.find((ip) => ipKind(ip) === 'v6') || ''
+  return { ipV4, ipV6, ip: ipV4 || ipV6 || candidates[0] || '' }
+}
+
 function clientInfo(request) {
   const cf = request.cf || {}
-  const forwarded = (request.headers.get('x-forwarded-for') || '').split(',')[0].trim()
+  const ips = collectIps(request)
   return {
-    ip:
-      request.headers.get('cf-connecting-ip') ||
-      request.headers.get('x-real-ip') ||
-      forwarded ||
-      '',
+    ip: ips.ip,
+    ipV4: ips.ipV4,
+    ipV6: ips.ipV6,
     userAgent: (request.headers.get('user-agent') || '').slice(0, 300),
     country: cf.country || '',
     region: cf.region || cf.regionCode || '',
     city: cf.city || '',
-    latitude: Number(cf.latitude) || 0,
-    longitude: Number(cf.longitude) || 0,
     colo: cf.colo || '',
     asn: Number(cf.asn) || 0,
   }
@@ -465,97 +481,67 @@ async function ipLocate(ip) {
   }
 }
 
-/** 用城市名做前向地理编码，拿到城市中心坐标后再反查街道 */
-async function photonLookupCity(city, region, country) {
-  const query = [city, region, country].filter(Boolean).join(', ')
-  if (!query) return null
-  try {
-    const params = new URLSearchParams({ q: query, limit: '1' })
-    const response = await fetch(`https://photon.komoot.io/api/?${params.toString()}`, {
-      headers: { 'User-Agent': 'Travelog/1.9 (personal travel diary)' },
-      signal: AbortSignal.timeout(6000),
-      cf: { cacheTtl: 86400 },
-    })
-    if (!response.ok) return null
-    const data = await response.json()
-    const feature = data?.features?.[0]
-    const coordinates = feature?.geometry?.coordinates
-    if (!Array.isArray(coordinates) || coordinates.length < 2) return null
-    const lon = Number(coordinates[0])
-    const lat = Number(coordinates[1])
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null
-    const geo = await photonReverse(lat, lon)
-    return geo ? { ...geo, latitude: lat, longitude: lon } : null
-  } catch {
-    return null
-  }
-}
-
-/** 后台补全启动记录的地区 / 街道：先逆地理坐标，没有坐标再用 IP 粗略定位 */
+/**
+ * 补全启动记录：
+ * - 有设备定位坐标：解析到街道，写入定位字段（准确）。
+ * - 没有设备坐标：只解析 IP 归属地，写入 ip_* 字段，不冒充设备街道。
+ */
 async function enrichLaunchRecord(env, id, point, info) {
-  let target = point
-  if (!target) {
-    if (info.latitude && info.longitude) {
-      target = { lat: info.latitude, lon: info.longitude }
-    }
-  }
-  if (!target) {
-    const located = await ipLocate(info.ip)
-    if (located) {
-      target = { lat: located.lat, lon: located.lon }
-      await env.DB.prepare(
-        `UPDATE app_launches
-         SET city = COALESCE(NULLIF(city, ''), ?),
-             region = COALESCE(NULLIF(region, ''), ?),
-             country = COALESCE(NULLIF(country, ''), ?)
-         WHERE id = ?`,
-      )
-        .bind(located.city, located.region, located.country, id)
+  if (point) {
+    const geo = await photonReverse(point.lat, point.lon)
+    if (!geo) {
+      await env.DB.prepare('UPDATE app_launches SET latitude = ?, longitude = ? WHERE id = ?')
+        .bind(point.lat, point.lon, id)
         .run()
         .catch(() => {})
+      return
     }
-  }
-  if (!target) {
-    // 最后用 Cloudflare 已知的城市做前向地理编码，至少落到城市中心的街道
-    const geo = await photonLookupCity(info.city, info.region, info.country)
-    if (!geo) return
     await env.DB.prepare(
       `UPDATE app_launches
-       SET latitude = ?, longitude = ?, street = COALESCE(NULLIF(?, ''), street),
-           area_label = COALESCE(NULLIF(?, ''), area_label)
+       SET latitude = ?, longitude = ?,
+           street = COALESCE(NULLIF(?, ''), street),
+           area_label = COALESCE(NULLIF(?, ''), area_label),
+           city = COALESCE(NULLIF(city, ''), ?),
+           region = COALESCE(NULLIF(region, ''), ?),
+           country = COALESCE(NULLIF(country, ''), ?)
        WHERE id = ?`,
     )
-      .bind(geo.latitude, geo.longitude, geo.street || '', geo.areaLabel || '', id)
+      .bind(
+        point.lat,
+        point.lon,
+        geo.street || '',
+        geo.areaLabel || '',
+        geo.city || '',
+        geo.province || '',
+        geo.country || '',
+        id,
+      )
       .run()
       .catch(() => {})
     return
   }
-  const geo = await photonReverse(target.lat, target.lon)
-  if (!geo) {
-    await env.DB.prepare('UPDATE app_launches SET latitude = ?, longitude = ? WHERE id = ?')
-      .bind(target.lat, target.lon, id)
-      .run()
-      .catch(() => {})
-    return
-  }
+
+  const located = await ipLocate(info.ip || info.ipV4 || info.ipV6)
+  if (!located) return
+  const geo = await photonReverse(located.lat, located.lon)
   await env.DB.prepare(
     `UPDATE app_launches
-     SET latitude = ?, longitude = ?,
-         street = COALESCE(NULLIF(?, ''), street),
-         area_label = COALESCE(NULLIF(?, ''), area_label),
+     SET ip_latitude = ?, ip_longitude = ?,
+         ip_street = COALESCE(NULLIF(?, ''), ip_street),
+         ip_area_label = COALESCE(NULLIF(?, ''), ip_area_label),
          city = COALESCE(NULLIF(city, ''), ?),
          region = COALESCE(NULLIF(region, ''), ?),
          country = COALESCE(NULLIF(country, ''), ?)
      WHERE id = ?`,
   )
     .bind(
-      target.lat,
-      target.lon,
-      geo.street || '',
-      geo.areaLabel || '',
-      geo.city || '',
-      geo.province || '',
-      geo.country || '',
+      located.lat,
+      located.lon,
+      geo?.street || '',
+      geo?.areaLabel || '',
+      located.city || '',
+      located.region || '',
+      located.country || '',
       id,
     )
     .run()
@@ -616,13 +602,15 @@ async function handleAppLaunch(request, env, ctx) {
 
   const inserted = await env.DB.prepare(
     `INSERT INTO app_launches
-       (user_id, ip, user_agent, platform, app_version, country, region, city,
+       (user_id, ip, ip_v4, ip_v6, user_agent, platform, app_version, country, region, city,
         latitude, longitude, colo, asn, valid, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       userId || null,
       info.ip,
+      info.ipV4,
+      info.ipV6,
       info.userAgent,
       platform,
       appVersion,
@@ -660,9 +648,10 @@ async function handleAppLaunch(request, env, ctx) {
 async function handleAdminLaunchEnrich(request, env) {
   await requireAdmin(request, env)
   const rows = await env.DB.prepare(
-    `SELECT id, ip, city, region, country, latitude, longitude
+    `SELECT id, ip, ip_v4, ip_v6, city, region, country, latitude, longitude
      FROM app_launches
-     WHERE street IS NULL OR street = ''
+     WHERE (street IS NULL OR street = '')
+       AND (ip_street IS NULL OR ip_street = '')
      ORDER BY created_at DESC
      LIMIT 8`,
   ).all()
@@ -678,11 +667,11 @@ async function handleAdminLaunchEnrich(request, env) {
             : null
         const info = {
           ip: row.ip || '',
+          ipV4: row.ip_v4 || '',
+          ipV6: row.ip_v6 || '',
           city: row.city || '',
           region: row.region || '',
           country: row.country || '',
-          latitude: row.latitude || 0,
-          longitude: row.longitude || 0,
         }
         await enrichLaunchRecord(env, row.id, point, info)
         updated += 1
@@ -717,8 +706,9 @@ async function handleAdminLaunches(request, env, url) {
       .bind(since)
       .all(),
     env.DB.prepare(
-      `SELECT id, user_id, ip, user_agent, platform, app_version,
+      `SELECT id, user_id, ip, ip_v4, ip_v6, user_agent, platform, app_version,
               country, region, city, street, area_label, latitude, longitude,
+              ip_street, ip_area_label, ip_latitude, ip_longitude,
               colo, valid, created_at
        FROM app_launches ORDER BY created_at DESC LIMIT 100`,
     ).all(),
@@ -738,6 +728,8 @@ async function handleAdminLaunches(request, env, url) {
         id: row.id,
         userId: row.user_id || '',
         ip: row.ip || '',
+        ipV4: row.ip_v4 || '',
+        ipV6: row.ip_v6 || '',
         userAgent: row.user_agent || '',
         platform: row.platform || '',
         appVersion: row.app_version || '',
@@ -748,6 +740,10 @@ async function handleAdminLaunches(request, env, url) {
         areaLabel: row.area_label || '',
         latitude: row.latitude ?? null,
         longitude: row.longitude ?? null,
+        ipStreet: row.ip_street || '',
+        ipAreaLabel: row.ip_area_label || '',
+        ipLatitude: row.ip_latitude ?? null,
+        ipLongitude: row.ip_longitude ?? null,
         colo: row.colo || '',
         valid: Boolean(row.valid),
         createdAt: row.created_at,

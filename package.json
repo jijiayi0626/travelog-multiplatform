@@ -1,7 +1,7 @@
 {
   "name": "travelog-web",
   "private": true,
-  "version": "0.0.3.0-beta.11",
+  "version": "0.0.3.0-beta.12",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -16,7 +16,6 @@
     "ios:open": "cap open ios"
   },
   "dependencies": {
-    "@animateicons/react": "^0.13.1",
     "@capacitor-community/speech-recognition": "^7.0.1",
     "@capacitor/android": "^7.4.4",
     "@capacitor/app": "^7.1.2",

@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
+  Brain,
   CaretDown,
   Cpu,
+  DownloadSimple,
   PaperPlaneTilt,
+  Sparkle,
   Trash,
   WifiSlash,
 } from '@phosphor-icons/react'
-import { BrainIcon, CloudDownloadIcon } from '@animateicons/react/lucide'
 import type { Footprint, TripView } from '../lib/types'
 import { listFootprints, listTrips, stats } from '../lib/repo'
 import { useLoader } from '../lib/hooks'
@@ -214,7 +216,7 @@ export function LocalAIPage() {
           </button>
           <div className="min-w-0">
             <h1 className="flex items-center gap-2 text-title font-semibold tracking-tight text-ink">
-              <BrainIcon size={20} />
+              <Brain size={20} className="text-accent" />
               {tr('本地 AI')}
             </h1>
             <p className="mt-0.5 flex items-center gap-1 text-caption text-ink-3">
@@ -368,7 +370,7 @@ export function LocalAIPage() {
                 disabled={modelBusy}
                 onClick={() => void downloadModel()}
               >
-                <CloudDownloadIcon size={16} />
+                <DownloadSimple size={16} />
                 {modelBusy
                   ? tr('下载中…')
                   : ready
@@ -410,7 +412,7 @@ export function LocalAIPage() {
             >
               {message.role === 'assistant' ? (
                 <span className="mb-1 flex items-center gap-1 text-caption font-medium text-accent">
-                  <BrainIcon size={13} />
+                  <Sparkle size={12} weight="fill" />
                   {message.localModel ? tr('本地小模型') : tr('本地 AI')}
                 </span>
               ) : null}
