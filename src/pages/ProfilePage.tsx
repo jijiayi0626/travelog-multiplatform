@@ -67,6 +67,7 @@ import {
   getStorageInfo,
   isSignedIn,
   listAccountDevices,
+  reverseGeocode,
   revokeAccountDevice,
   saveCloudConfig,
   updateAccountProfile,
@@ -92,6 +93,7 @@ import {
   type AIJob,
 } from '../lib/ai-jobs'
 import { openOnboarding } from '../lib/onboarding'
+import { getAIPrefs, orderLabel, setAIPrefs, type AIOrder } from '../lib/ai-prefs'
 import {
   getAutoCheckinSettings,
   getAutoCheckinStatus,
@@ -197,7 +199,14 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean }) {
   const [importing, setImporting] = useState(false)
   const [aiJobs, setAIJobs] = useState<AIJob[]>(() => getAIJobs())
   const [guestTools, setGuestTools] = useState(false)
-  const [moreSettings, setMoreSettings] = useState(false)
+  const [aiPrefs, setAIPrefsState] = useState(() => getAIPrefs())
+  const [geoTestBusy, setGeoTestBusy] = useState(false)
+  const [geoTestResult, setGeoTestResult] = useState<{
+    areaLabel: string
+    street: string
+    name: string
+    coords: string
+  } | null>(null)
   const [dailyReminder, setDailyReminder] = useState(() => getDailyReminderEnabled())
   const [notifyBusy, setNotifyBusy] = useState(false)
   const [avatarBusy, setAvatarBusy] = useState(false)
@@ -652,6 +661,51 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean }) {
   }
 
 
+  const chooseAIOrder = (order: AIOrder) => {
+    setAIPrefsState(setAIPrefs({ order }))
+    toast(`AI 响应顺序已改为${orderLabel(order)}`)
+  }
+
+  const toggleLocalFallback = () => {
+    const next = setAIPrefs({ localFallback: !aiPrefs.localFallback })
+    setAIPrefsState(next)
+    toast(next.localFallback ? '云端失败时会使用本地规则' : '已关闭本地兜底')
+  }
+
+  /** 定位测试：拿到坐标后反查行政区，直接显示到街道 */
+  const testGeo = async () => {
+    if (geoTestBusy) return
+    setGeoTestBusy(true)
+    try {
+      const fix = isNative()
+        ? await getBestFix()
+        : await new Promise<{ latitude: number; longitude: number } | null>((resolve) => {
+            if (!navigator.geolocation) return resolve(null)
+            navigator.geolocation.getCurrentPosition(
+              (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+              () => resolve(null),
+              { enableHighAccuracy: true, timeout: 12000 },
+            )
+          })
+      if (!fix) {
+        toast('定位失败：请检查系统定位权限与 GPS 是否开启')
+        return
+      }
+      const geo = await reverseGeocode(fix.latitude, fix.longitude)
+      setGeoTestResult({
+        areaLabel: geo.areaLabel || [geo.province, geo.city, geo.district, geo.street].filter(Boolean).join(' · '),
+        street: geo.street || '',
+        name: geo.name || '',
+        coords: `${fix.latitude.toFixed(5)}, ${fix.longitude.toFixed(5)}`,
+      })
+      toast(geo.street ? `已定位到 ${geo.street}` : '已定位，但没有解析到街道')
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '定位解析失败')
+    } finally {
+      setGeoTestBusy(false)
+    }
+  }
+
   const setHomeLocation = async () => {
     const fix = isNative()
       ? await getBestFix()
@@ -673,18 +727,6 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean }) {
     })
     setAutoCheckin(next)
     toast('已设为常驻地，附近 500 米不再自动打卡')
-  }
-
-  const requestNotification = async () => {
-    const granted = await ensureNotificationPermission()
-    if (!granted) {
-      toast('未获得通知权限，请在系统设置里开启')
-      return
-    }
-    const exact = await ensureExactAlarmPermission()
-    toast(
-      exact ? '已获得通知权限，日程提醒会正常发出' : '通知已开启；精确提醒未授权，系统可能延迟送达',
-    )
   }
 
   const sendTestNotify = async () => {
@@ -788,6 +830,19 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean }) {
             <p className="mt-0.5 text-caption leading-4 text-ink-3">
               默认实时：修改后立即同步，前台每约 20 秒检查一次云端更新。
             </p>
+            <p
+              className={cn(
+                'mt-1 text-caption',
+                cloudConfig.autoSync ? 'text-accent' : 'text-ink-3',
+              )}
+            >
+              {cloudConfig.autoSync
+                ? cloudConfig.lastSyncAt > 0
+                  ? `已生效 · 上次同步 ${relativeTime(cloudConfig.lastSyncAt)}`
+                  : '已开启 · 正在等待首次同步'
+                : '已关闭 · 仅手动同步'}
+              {pendingSync > 0 ? ` · 还有 ${pendingSync} 条待上传` : ''}
+            </p>
           </div>
           <button
             type="button"
@@ -875,13 +930,6 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean }) {
             onClick={() => nav.navigate({ name: 'cloud' })}
           >
             管理云相册
-          </button>
-          <button
-            type="button"
-            className="chip px-2.5 py-1 text-caption"
-            onClick={() => nav.navigate({ name: 'sync' })}
-          >
-            账号与服务器
           </button>
           <button
             type="button"
@@ -1004,9 +1052,6 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean }) {
           ) : null}
           <button type="button" className="chip px-2.5 py-1 text-caption" onClick={setHomeLocation}>
             {autoCheckin.homeLat != null ? '重新设置常驻地' : '把当前位置设为常驻地'}
-          </button>
-          <button type="button" className="chip px-2.5 py-1 text-caption" onClick={requestNotification}>
-            通知权限
           </button>
         </div>
         {autoCheckin.enabled ? (
@@ -1139,6 +1184,35 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean }) {
         >
           {grantAllBusy ? tr('正在申请…') : tr('一键开启所有权限')}
         </button>
+
+        <div className="rounded-xl border border-line bg-paper/60 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <p className="text-body-sm text-ink">{tr('定位测试（到街道）')}</p>
+              <p className="mt-0.5 text-caption leading-4 text-ink-3">
+                {tr('拿一次当前坐标，再反查省市区与街道，确认定位精度。')}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="chip shrink-0 px-2.5 py-1 text-caption"
+              disabled={geoTestBusy}
+              onClick={() => void testGeo()}
+            >
+              {geoTestBusy ? tr('定位中…') : tr('测试定位')}
+            </button>
+          </div>
+          {geoTestResult ? (
+            <div className="mt-2 rounded-lg bg-paper-2/70 px-2.5 py-2 text-caption leading-5 text-ink-2">
+              <p>{geoTestResult.areaLabel || tr('没有解析到行政区')}</p>
+              <p className="mt-0.5 text-ink-3">
+                {geoTestResult.street ? `街道：${geoTestResult.street}` : '街道：未解析到'}
+                {geoTestResult.name ? ` · ${geoTestResult.name}` : ''}
+              </p>
+              <p className="mt-0.5 tabular-nums text-ink-3">{geoTestResult.coords}</p>
+            </div>
+          ) : null}
+        </div>
 
         {permissionItems.map((item) => {
           const status = permissionStatus[item.key]
@@ -1418,9 +1492,80 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean }) {
     </SettingsGroup>
   )
 
+  const modelGroup = (
+    <SettingsGroup
+      icon={<Sparkle size={17} />}
+      title={tr('AI 与模型')}
+      summary={`${orderLabel(aiPrefs.order)}${aiPrefs.localFallback ? ' · 本地兜底' : ''}`}
+    >
+      <div className="space-y-3">
+        <div>
+          <p className="text-body-sm text-ink">{tr('响应顺序')}</p>
+          <p className="mt-0.5 text-caption leading-4 text-ink-3">
+            {tr('所有 AI 都会先尝试云端；这里决定云端失败后是否用本地规则。')}
+          </p>
+          <div className="mt-2 grid grid-cols-3 gap-1.5">
+            {(
+              [
+                ['cloud-first', '云端优先'],
+                ['local-first', '本地优先'],
+                ['local-only', '仅本地'],
+              ] as Array<[AIOrder, string]>
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={aiPrefs.order === key}
+                onClick={() => chooseAIOrder(key)}
+                className={cn(
+                  'press rounded-lg border px-2 py-2 text-caption transition-colors',
+                  aiPrefs.order === key
+                    ? 'border-accent bg-accent/10 font-medium text-accent'
+                    : 'border-line text-ink-2',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-body-sm text-ink">{tr('云端失败时用本地规则')}</p>
+            <p className="mt-0.5 text-caption leading-4 text-ink-3">
+              {tr('打包清单、行程草稿、花费与协作总结都能离线生成，不需要下载大模型。')}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={toggleLocalFallback}
+            aria-pressed={aiPrefs.localFallback}
+            className={cn(
+              'press relative h-6 w-11 shrink-0 rounded-full transition-colors',
+              aiPrefs.localFallback ? 'bg-accent' : 'bg-paper-2',
+            )}
+          >
+            <span
+              className={cn(
+                'absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all',
+                aiPrefs.localFallback ? 'left-[22px]' : 'left-0.5',
+              )}
+            />
+          </button>
+        </div>
+
+        <p className="rounded-xl bg-paper-2/60 p-3 text-caption leading-4 text-ink-3">
+          {tr('当前：{order}。本地规则只使用你已有的数据，不会编造地点与花费。')}
+        </p>
+      </div>
+    </SettingsGroup>
+  )
+
   const settingGroups = [
     { key: 'sync', title: tr('云同步与备份'), keywords: '同步 云备份 云相册 实时 wifi 备份', node: syncGroup },
     { key: 'security', title: tr('账号与安全'), keywords: '账号 密码 邮箱 设备 登录 头像 资料', node: securityGroup },
+    { key: 'model', title: tr('AI 与模型'), keywords: 'AI 模型 本地 云端 响应顺序 兜底 规则', node: modelGroup },
     { key: 'auto', title: tr('自动打卡'), keywords: '打卡 签到 自动 定位', node: autoCheckinGroup },
     { key: 'notify', title: tr('通知'), keywords: '通知 提醒 每日 测试 推送', node: notificationGroup },
     { key: 'permissions', title: tr('权限'), keywords: '权限 定位 通知 相机 麦克风 剪贴板 邀请码 存储', node: permissionsGroup },
@@ -1434,15 +1579,6 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean }) {
         `${group.title} ${group.keywords}`.toLowerCase().includes(normalizedQuery),
       )
     : settingGroups
-  // 常看的设置直接露出，其余收进「更多设置」，避免整页太长
-  const primarySettingKeys = ['sync', 'security', 'notify', 'appearance', 'data']
-  const shownGroups =
-    normalizedQuery || moreSettings
-      ? visibleGroups
-      : visibleGroups.filter((group) => primarySettingKeys.includes(group.key))
-  const hasMoreSettings = visibleGroups.some(
-    (group) => !primarySettingKeys.includes(group.key),
-  )
 
   if (!signedIn) {
     return (
@@ -1634,25 +1770,11 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean }) {
 
       <section className="overflow-hidden rounded-2xl border border-line bg-surface">
         {settingsSearch}
-        {shownGroups.map((group) => (
+        {visibleGroups.map((group) => (
           <Fragment key={group.key}>{group.node}</Fragment>
         ))}
         {normalizedQuery && visibleGroups.length === 0 ? (
           <p className="px-4 py-6 text-center text-caption text-ink-3">没有匹配的设置</p>
-        ) : null}
-        {!normalizedQuery && hasMoreSettings ? (
-          <button
-            type="button"
-            onClick={() => setMoreSettings((open) => !open)}
-            aria-expanded={moreSettings}
-            className="press flex w-full items-center justify-center gap-1 border-t border-line px-4 py-3 text-caption text-ink-3 hover:text-ink"
-          >
-            {moreSettings ? tr('收起更多设置') : tr('更多设置（自动打卡、权限、关于）')}
-            <CaretDown
-              size={12}
-              className={cn('transition-transform', moreSettings && 'rotate-180')}
-            />
-          </button>
         ) : null}
       </section>
 

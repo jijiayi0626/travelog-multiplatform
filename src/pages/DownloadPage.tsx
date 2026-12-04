@@ -19,6 +19,7 @@ import {
   formatSize,
   isNewerRelease,
   loadLatestRelease,
+  measureBases,
   mirrorUrl,
   pickApk,
   readCustomBase,
@@ -43,6 +44,8 @@ export function DownloadPage() {
   const [customBase, setCustomBase] = useState(() => readCustomBase())
   const [channel, setChannel] = useState<UpdateChannel>(() => readUpdateChannel())
   const [busy, setBusy] = useState(false)
+  const [speedBusy, setSpeedBusy] = useState(false)
+  const [speeds, setSpeeds] = useState<Array<{ base: string; label: string; host: string; ms: number }>>([])
 
   const load = useCallback(
     async (force = false) => {
@@ -133,6 +136,33 @@ export function DownloadPage() {
   }
 
   const nodeSummary = APK_MIRRORS.map((item) => `${item.label} ${item.host}`).join(' · ')
+
+  const runSpeedTest = async () => {
+    if (!apk || speedBusy) return
+    setSpeedBusy(true)
+    try {
+      const results = await measureBases(apk.url)
+      setSpeeds(
+        [...results].sort((a, b) => {
+          const left = Number.isFinite(a.ms) ? a.ms : Number.MAX_SAFE_INTEGER
+          const right = Number.isFinite(b.ms) ? b.ms : Number.MAX_SAFE_INTEGER
+          return left - right
+        }),
+      )
+    } finally {
+      setSpeedBusy(false)
+    }
+  }
+
+  const useFastest = () => {
+    const best = speeds[0]
+    if (!best || !Number.isFinite(best.ms)) return
+    const index = APK_MIRRORS.findIndex((item) => item.base === best.base)
+    if (index === 3 || best.base === '') chooseMode('github')
+    else if (index === 1) chooseMode('mirror2')
+    else chooseMode('mirror1')
+    toast(tr('已选择最快线路 {label}', { label: tr(best.label) }))
+  }
 
   return (
     <div className="mx-auto w-full max-w-[820px] space-y-5">
@@ -281,6 +311,54 @@ export function DownloadPage() {
         <p className="mt-0.5 text-caption leading-4 text-ink-3">
           {tr('自定义前缀会拼在原链接前面，留空则等同 GitHub 直连。')}
         </p>
+
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <p className="text-caption leading-4 text-ink-3">
+            {tr('测速只请求响应头，不会真的下载安装包。')}
+          </p>
+          <button
+            type="button"
+            className="btn-ghost h-8 shrink-0 px-2.5 text-caption"
+            disabled={!apk || speedBusy}
+            onClick={() => void runSpeedTest()}
+          >
+            {speedBusy ? tr('测速中…') : tr('手动测速')}
+          </button>
+        </div>
+
+        {speeds.length > 0 ? (
+          <div className="mt-2 space-y-1.5 rounded-xl border border-line bg-paper/60 p-2.5">
+            {speeds.map((item, index) => {
+              const reachable = Number.isFinite(item.ms)
+              return (
+                <div key={item.host} className="flex items-center gap-2 text-caption">
+                  <span
+                    className={cn(
+                      'flex h-5 w-5 shrink-0 items-center justify-center rounded-full',
+                      index === 0 && reachable
+                        ? 'bg-accent-soft text-accent'
+                        : 'bg-paper-2 text-ink-3',
+                    )}
+                  >
+                    {index + 1}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-ink-2">{tr(item.label)}</span>
+                  <span className="shrink-0 tabular-nums text-ink-3">
+                    {reachable ? `${Math.round(item.ms)} ms` : tr('不可用')}
+                  </span>
+                </div>
+              )
+            })}
+            <button
+              type="button"
+              className="btn-primary mt-1 h-8 w-full text-caption"
+              disabled={!Number.isFinite(speeds[0]?.ms)}
+              onClick={useFastest}
+            >
+              {tr('使用最快线路 {label}', { label: tr(speeds[0]?.label || '') })}
+            </button>
+          </div>
+        ) : null}
 
         {previewUrl ? (
           <div className="mt-3 rounded-xl border border-line bg-paper/60 p-2.5">

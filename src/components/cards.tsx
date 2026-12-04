@@ -33,7 +33,7 @@ import {
 } from '../lib/utils'
 import { cn } from '../lib/cn'
 import { useI18n } from '../lib/app-context'
-import { openAmapNav } from '../lib/amap'
+import { openNavigation } from './NavigationSheet'
 import { CategoryGlyph } from './Icons'
 import { Avatar } from './ui'
 
@@ -354,14 +354,18 @@ export function FootprintRow({
       {hasCoord ? (
         <button
           type="button"
-          aria-label={tr('高德导航')}
+          aria-label={tr('查看地点与导航')}
           onClick={() =>
-            openAmapNav(footprint.latitude, footprint.longitude, footprint.placeName)
+            openNavigation({
+              lat: footprint.latitude,
+              lng: footprint.longitude,
+              name: footprint.placeName,
+            })
           }
           className="press flex h-9 shrink-0 items-center gap-1 rounded-full bg-accent-soft px-2.5 text-caption font-medium text-accent"
         >
           <NavigationArrow size={13} />
-          {tr('高德导航')}
+          {tr('地点')}
         </button>
       ) : null}
       {onDelete ? (

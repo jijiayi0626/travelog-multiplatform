@@ -12,13 +12,16 @@ import {
 import { getLang, setLang as persistLang, translate, translateText, type Lang } from './lib/i18n'
 import { ensureReady } from './lib/repo'
 import { hasPendingLocalChanges, runSync, scheduleAutoSync } from './lib/sync-engine'
-import { getCloudConfig } from './lib/cloud'
+import { getCloudConfig, logAppLaunch } from './lib/cloud'
 import { startAutoCheckin } from './lib/autocheckin'
+import { rescheduleAllPlanReminders } from './lib/reminder'
 import { AppShell, type RootKey } from './components/AppShell'
 import { SearchPalette } from './components/SearchPalette'
 import { ShortcutsSheet } from './components/ShortcutsSheet'
 import { Onboarding } from './components/Onboarding'
 import { NewCityDialog } from './components/NewCityDialog'
+import { NavigationSheet } from './components/NavigationSheet'
+import { LocationPrompt } from './components/LocationPrompt'
 import { AIJobHub, AIPaywall } from './components/AIJobHub'
 import { TripsPage } from './pages/TripsPage'
 import { TripDetailPage } from './pages/TripDetailPage'
@@ -230,6 +233,9 @@ export default function App() {
     ensureReady()
       .then(() => setReady(true))
       .catch(() => setReady(true))
+    void logAppLaunch()
+    // 启动后把未来日程全部重排进系统闹钟，App 关掉也能按时提醒
+    void ensureReady().then(() => rescheduleAllPlanReminders())
     const stopCheckin = startAutoCheckin()
     return () => {
       stopCheckin()
@@ -385,10 +391,16 @@ export default function App() {
   // 同步结果反馈：有远端变更才刷新界面；失败提示做 60 秒去重，避免自动同步刷屏
   useEffect(() => {
     let lastErrorAt = 0
+    let lastRescheduleAt = 0
     const onDone = (event: Event) => {
       const detail = (event as CustomEvent<{ pulled?: number; removed?: number }>).detail
       if ((detail?.pulled ?? 0) > 0 || (detail?.removed ?? 0) > 0) {
         setTick((value) => value + 1)
+      }
+      // 云端拉到新日程后重排本地闹钟，保证其他设备改的行程也能准时提醒
+      if (Date.now() - lastRescheduleAt > 5 * 60_000) {
+        lastRescheduleAt = Date.now()
+        void rescheduleAllPlanReminders()
       }
     }
     const onError = (event: Event) => {
@@ -495,6 +507,8 @@ export default function App() {
               <ShortcutsSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
               <Onboarding />
               <NewCityDialog />
+              <NavigationSheet />
+              <LocationPrompt />
               <UpdatePrompt />
               <AIJobHub />
               <AIPaywall />

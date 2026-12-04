@@ -13,7 +13,7 @@ import type { Footprint, Moment, TripView } from '../lib/types'
 import { listAllMoments, listFootprints, listTrips } from '../lib/repo'
 import { useI18n, useNav, useToast } from '../lib/app-context'
 import { provinceOfFootprint } from '../lib/province'
-import { openAmapNav } from '../lib/amap'
+import { openNavigation } from '../components/NavigationSheet'
 import { exportErrorText, sharePngBlob } from '../lib/share-image'
 import {
   getPosterTemplate,
@@ -369,11 +369,11 @@ export function PassportPage() {
                         type="button"
                         aria-label={tr('导航')}
                         onClick={() =>
-                          openAmapNav(
-                            footprint.latitude,
-                            footprint.longitude,
-                            footprint.placeName,
-                          )
+                          openNavigation({
+                            lat: footprint.latitude,
+                            lng: footprint.longitude,
+                            name: footprint.placeName,
+                          })
                         }
                         className="press flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-accent hover:bg-accent-soft"
                       >

@@ -19,7 +19,8 @@ import { polishMoment } from '../lib/ai'
 import { readFileDate, readFileGps } from '../lib/exif'
 import { locateProvince } from '../lib/province'
 import { locateCity } from '../lib/chinaCities'
-import { openAmapNav, openAmapSearch } from '../lib/amap'
+import { openAmapSearch } from '../lib/amap'
+import { openNavigation } from '../components/NavigationSheet'
 import { isNative } from '../lib/native'
 import { isVoskModelReady, startOfflineListening } from '../lib/offline-speech'
 import { logVoiceError } from '../lib/speech'
@@ -664,7 +665,7 @@ export function MomentEditor({ tripId, momentId }: { tripId: string; momentId?: 
               type="button"
               onClick={() => {
                 const name = (locationRef.current?.value ?? locationName).trim()
-                if (coords) openAmapNav(coords.lat, coords.lng, name || tr('目的地'))
+                if (coords) openNavigation({ lat: coords.lat, lng: coords.lng, name: name || tr('目的地') })
                 else openAmapSearch(name)
               }}
               className="press inline-flex items-center gap-1 self-start rounded-full border border-line px-2.5 py-1 text-caption text-accent"

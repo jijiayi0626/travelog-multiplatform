@@ -175,19 +175,34 @@ function probe(base: string, url: string): Promise<number> {
 
 let fastestCache: { url: string; picked: DownloadBase; at: number } | null = null
 
+export interface MirrorSpeed {
+  base: string
+  label: string
+  host: string
+  /** 毫秒；不可用为 Infinity */
+  ms: number
+}
+
+/** 同时探测所有线路，返回各自响应时间，供下载页展示与手动选择 */
+export async function measureBases(apkUrl: string): Promise<MirrorSpeed[]> {
+  if (!apkUrl) return APK_MIRRORS.map((mirror) => ({ ...mirror, ms: Number.POSITIVE_INFINITY }))
+  return Promise.all(
+    APK_MIRRORS.map(async (mirror) => ({
+      base: mirror.base,
+      label: mirror.label,
+      host: mirror.host,
+      ms: await probe(mirror.base, apkUrl),
+    })),
+  )
+}
+
 /** 自动模式：同时探测三条线路，选响应最快的 */
 export async function pickFastestBase(apkUrl: string): Promise<DownloadBase> {
   if (!apkUrl) return { base: APK_MIRRORS[0].base, label: APK_MIRRORS[0].label, ms: -1 }
   if (fastestCache && fastestCache.url === apkUrl && Date.now() - fastestCache.at < 10 * 60_000) {
     return fastestCache.picked
   }
-  const results = await Promise.all(
-    APK_MIRRORS.map(async (mirror) => ({
-      base: mirror.base,
-      label: mirror.label,
-      ms: await probe(mirror.base, apkUrl),
-    })),
-  )
+  const results = await measureBases(apkUrl)
   const reachable = results.filter((item) => Number.isFinite(item.ms))
   const picked =
     reachable.sort((a, b) => a.ms - b.ms)[0] ??

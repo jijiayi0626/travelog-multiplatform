@@ -140,6 +140,28 @@ CREATE TABLE IF NOT EXISTS user_activity (
 CREATE INDEX IF NOT EXISTS idx_user_activity_user ON user_activity (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_user_activity_time ON user_activity (created_at DESC);
 
+-- 有效启动：客户端每次冷启动上报一条；10 分钟内同 IP + UA 视为同一次有效启动。
+-- user_id 允许为空，未登录也要记录，便于统计真实打开次数与地区分布。
+CREATE TABLE IF NOT EXISTS app_launches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT,
+  ip TEXT,
+  user_agent TEXT,
+  platform TEXT,
+  app_version TEXT,
+  country TEXT,
+  region TEXT,
+  city TEXT,
+  colo TEXT,
+  asn INTEGER,
+  valid INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_app_launches_time ON app_launches (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_app_launches_user ON app_launches (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_app_launches_ip ON app_launches (ip, created_at DESC);
+
 -- 固定窗口限流（登录、注册、兑换码、公共接口防刷）
 CREATE TABLE IF NOT EXISTS rate_limits (
   bucket TEXT PRIMARY KEY,

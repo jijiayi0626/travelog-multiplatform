@@ -168,3 +168,35 @@ export function openAmapSearch(keyword: string): void {
     amapSearch(trimmed),
   )
 }
+
+/* ---------------- 其他地图：地点页 ---------------- */
+
+/** 百度地图地点页（不直接进入导航） */
+export function openBaiduMarker(lat: number, lng: number, name: string): void {
+  const title = placeName(name)
+  const https = `https://api.map.baidu.com/marker?location=${lat},${lng}&title=${title}&content=${title}&output=html&src=${SRC}`
+  const scheme = `baidumap://map/marker?location=${lat},${lng}&title=${title}&content=${title}&coord_type=gcj02&src=${SRC}`
+  void launch([scheme], https)
+}
+
+/** 腾讯地图地点页 */
+export function openTencentMarker(lat: number, lng: number, name: string): void {
+  const title = placeName(name)
+  const https = `https://apis.map.qq.com/uri/v1/marker?marker=coord:${lat},${lng};title:${title}&referer=${SRC}`
+  const scheme = `qqmap://map/marker?marker=coord:${lat},${lng};title:${title};addr:${title}&referer=${SRC}`
+  void launch([scheme], https)
+}
+
+/**
+ * 系统地图：geo: 由 Android 弹出「选择打开方式」，装了什么地图就能选什么，
+ * 不限于高德 / 华为，其他品牌与第三方地图也能接管。
+ */
+export function openSystemMap(lat: number, lng: number, name: string): void {
+  const label = placeName(name)
+  const geo = `geo:${lat},${lng}?q=${lat},${lng}(${label})`
+  if (isNative()) {
+    void launch([geo], amapMarker(lat, lng, name))
+    return
+  }
+  openWeb(`https://uri.amap.com/marker?position=${lng},${lat}&name=${label}&src=${SRC}&coordinate=gaode&callnative=1`)
+}

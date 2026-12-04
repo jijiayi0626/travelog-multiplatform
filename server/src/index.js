@@ -391,7 +391,7 @@ async function handleAdminPassword(request, env) {
 async function handleAdminOverview(request, env) {
   await requireAdmin(request, env)
   const now = Date.now()
-  const [users, active7, entities, members, settings, photos] = await Promise.all([
+  const [users, active7, entities, members, settings, photos, launches] = await Promise.all([
     env.DB.prepare('SELECT COUNT(*) AS n FROM users').first(),
     env.DB.prepare(`SELECT COUNT(*) AS n FROM user_meta WHERE last_seen_at > ? AND status = 'active'`)
       .bind(now - 7 * 864e5)
@@ -400,6 +400,14 @@ async function handleAdminOverview(request, env) {
     env.DB.prepare('SELECT COUNT(*) AS n FROM user_membership WHERE expires_at > ?').bind(now).first(),
     getSettings(env, ['site.name', 'ai.enabled', 'ai.provider', 'ai.openaiModel', 'ai.workersModel', 'registration.invite_required']),
     env.DB.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM photos').first(),
+    env.DB.prepare(
+      `SELECT COUNT(*) AS total,
+              COALESCE(SUM(valid), 0) AS valid,
+              COALESCE(SUM(CASE WHEN created_at > ? THEN valid ELSE 0 END), 0) AS today
+       FROM app_launches`,
+    )
+      .bind(now - 864e5)
+      .first(),
   ])
   return json(
     {
@@ -409,6 +417,11 @@ async function handleAdminOverview(request, env) {
       entities: entities?.n ?? 0,
       members: members?.n ?? 0,
       photos: { count: photos?.n ?? 0, bytes: photos?.bytes ?? 0 },
+      launches: {
+        total: launches?.total ?? 0,
+        valid: launches?.valid ?? 0,
+        todayValid: launches?.today ?? 0,
+      },
       registration: { inviteRequired: settings['registration.invite_required'] === '1' },
       ai: {
         enabled: settings['ai.enabled'] !== '0',
@@ -417,6 +430,142 @@ async function handleAdminOverview(request, env) {
         workersBound: Boolean(env.AI),
       },
       time: now,
+    },
+    200,
+    env,
+    request,
+  )
+}
+
+/**
+ * 有效启动上报：不要求登录，未登录也记录 IP / 地区，用于统计真实打开次数。
+ * 同一 IP + UA 在 10 分钟内重复打开只算一次，避免刷新页面刷次数。
+ */
+async function handleAppLaunch(request, env) {
+  const info = clientInfo(request)
+  let body = {}
+  try {
+    body = await request.json()
+  } catch {
+    body = {}
+  }
+  const platform = String(body.platform || '').slice(0, 40)
+  const appVersion = String(body.appVersion || '').slice(0, 40)
+  const token = bearerToken(request)
+  let userId = ''
+  if (token) {
+    const viaToken = await env.DB.prepare(
+      'SELECT user_id FROM user_tokens WHERE token = ? LIMIT 1',
+    )
+      .bind(token)
+      .first()
+    const viaUser = viaToken
+      ? null
+      : await env.DB.prepare('SELECT id FROM users WHERE token = ? LIMIT 1').bind(token).first()
+    userId = viaToken?.user_id || viaUser?.id || ''
+  }
+
+  const now = Date.now()
+  const since = now - 10 * 60 * 1000
+  const recent = await env.DB.prepare(
+    `SELECT id FROM app_launches
+     WHERE created_at > ?
+       AND (
+         (ip != '' AND ip = ? AND user_agent = ?)
+         OR (user_id != '' AND user_id = ?)
+       )
+     LIMIT 1`,
+  )
+    .bind(since, info.ip, info.userAgent, userId)
+    .first()
+  const valid = recent ? 0 : 1
+
+  await env.DB.prepare(
+    `INSERT INTO app_launches
+       (user_id, ip, user_agent, platform, app_version, country, region, city, colo, asn, valid, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(
+      userId || null,
+      info.ip,
+      info.userAgent,
+      platform,
+      appVersion,
+      info.country,
+      info.region,
+      info.city,
+      info.colo,
+      info.asn,
+      valid,
+      now,
+    )
+    .run()
+
+  if (Math.random() < 0.05) {
+    await env.DB.prepare('DELETE FROM app_launches WHERE created_at < ?')
+      .bind(now - 180 * 864e5)
+      .run()
+      .catch(() => {})
+  }
+
+  return json({ ok: true, valid: Boolean(valid) }, 200, env, request)
+}
+
+/** 后台启动统计：有效启动次数、独立 IP、按天趋势与最近记录 */
+async function handleAdminLaunches(request, env, url) {
+  await requireAdmin(request, env)
+  const days = Math.min(Math.max(Number(url.searchParams.get('days') || 30), 1), 180)
+  const since = Date.now() - days * 864e5
+  const [totals, daily, recent] = await Promise.all([
+    env.DB.prepare(
+      `SELECT COUNT(*) AS total,
+              COALESCE(SUM(valid), 0) AS valid,
+              COUNT(DISTINCT CASE WHEN ip != '' THEN ip END) AS ips,
+              COUNT(DISTINCT CASE WHEN user_id IS NOT NULL THEN user_id END) AS users
+       FROM app_launches WHERE created_at > ?`,
+    )
+      .bind(since)
+      .first(),
+    env.DB.prepare(
+      `SELECT date(created_at / 1000, 'unixepoch', '+8 hours') AS day,
+              COUNT(*) AS total,
+              COALESCE(SUM(valid), 0) AS valid
+       FROM app_launches WHERE created_at > ?
+       GROUP BY day ORDER BY day DESC LIMIT 60`,
+    )
+      .bind(since)
+      .all(),
+    env.DB.prepare(
+      `SELECT id, user_id, ip, user_agent, platform, app_version,
+              country, region, city, colo, valid, created_at
+       FROM app_launches ORDER BY created_at DESC LIMIT 100`,
+    ).all(),
+  ])
+
+  return json(
+    {
+      days,
+      totals: {
+        total: totals?.total ?? 0,
+        valid: totals?.valid ?? 0,
+        ips: totals?.ips ?? 0,
+        users: totals?.users ?? 0,
+      },
+      daily: daily.results || [],
+      recent: (recent.results || []).map((row) => ({
+        id: row.id,
+        userId: row.user_id || '',
+        ip: row.ip || '',
+        userAgent: row.user_agent || '',
+        platform: row.platform || '',
+        appVersion: row.app_version || '',
+        country: row.country || '',
+        region: row.region || '',
+        city: row.city || '',
+        colo: row.colo || '',
+        valid: Boolean(row.valid),
+        createdAt: row.created_at,
+      })),
     },
     200,
     env,
@@ -2959,6 +3108,7 @@ async function handleApi(request, env, url, ctx) {
 
   if (route === 'GET /api/app/latest') return await handleAppLatest(request, env)
   if (route === 'GET /api/app/releases') return await handleAppReleases(request, env)
+  if (route === 'POST /api/app/launch') return await handleAppLaunch(request, env)
 
   if (route === 'GET /api/health') {
     const ai = await loadEndpoints(env).catch(() => null)
@@ -2980,6 +3130,7 @@ async function handleApi(request, env, url, ctx) {
   if (route === 'POST /api/admin/logout') return await handleAdminLogout(request, env)
   if (route === 'POST /api/admin/password') return await handleAdminPassword(request, env)
   if (route === 'GET /api/admin/overview') return await handleAdminOverview(request, env)
+  if (route === 'GET /api/admin/launches') return await handleAdminLaunches(request, env, url)
   if (route === 'GET /api/admin/users') return await handleAdminUsers(request, env, url)
   if (route === 'GET /api/admin/settings') return await handleAdminSettingsGet(request, env)
   if (route === 'PUT /api/admin/settings') return await handleAdminSettingsPut(request, env)

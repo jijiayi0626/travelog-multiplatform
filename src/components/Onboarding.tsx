@@ -7,14 +7,13 @@ import {
   BellSimple,
   Camera as CameraIcon,
   Check,
-  CloudArrowUp,
-  HandPointing,
   Images,
   MapPinLine,
   MapTrifold,
   Microphone,
   ShieldCheck,
   Sparkle,
+  Translate,
   Wallet,
   X,
 } from '@phosphor-icons/react'
@@ -27,15 +26,14 @@ import {
   hasNotificationPermission,
 } from '../lib/reminder'
 import { hasOnboarded, markOnboarded, subscribeOnboardingOpen } from '../lib/onboarding'
+import { getAIPrefs, setAIPrefs, type AIOrder } from '../lib/ai-prefs'
 
 const STEPS = [
   { key: 'welcome', Icon: MapTrifold },
-  { key: 'nav', Icon: MapPinLine },
-  { key: 'permissions', Icon: ShieldCheck },
-  { key: 'sections', Icon: Images },
-  { key: 'record', Icon: MapPinLine },
-  { key: 'sync', Icon: CloudArrowUp },
-  { key: 'member', Icon: Sparkle },
+  { key: 'language', Icon: Translate },
+  { key: 'account', Icon: ShieldCheck },
+  { key: 'model', Icon: Sparkle },
+  { key: 'features', Icon: Images },
 ] as const
 
 type PermissionState = 'idle' | 'granted' | 'denied' | 'unsupported' | 'busy'
@@ -74,13 +72,10 @@ async function checkSpeechPermission(): Promise<PermissionState> {
 }
 
 export function Onboarding() {
-  const { tr } = useI18n()
+  const { tr, lang, setLang } = useI18n()
   const nav = useNav()
   const [open, setOpen] = useState(false)
   const [step, setStep] = useState(0)
-  const [narrow, setNarrow] = useState(() =>
-    typeof window === 'undefined' ? true : window.matchMedia('(max-width: 1023px)').matches,
-  )
   const [permissions, setPermissions] = useState<{
     location: PermissionState
     notification: PermissionState
@@ -90,7 +85,7 @@ export function Onboarding() {
 
   // 进入权限步骤时回显系统里已有的授权状态，已授权的直接显示「已开启」
   useEffect(() => {
-    if (!open || STEPS[step].key !== 'permissions') return
+    if (!open || STEPS[step].key !== 'account') return
     let alive = true
     void (async () => {
       const [location, notification, camera, speech] = await Promise.all([
@@ -151,26 +146,18 @@ export function Onboarding() {
     }
   })
 
-  useEffect(() => {
-    const mq = window.matchMedia('(max-width: 1023px)')
-    const onChange = () => setNarrow(mq.matches)
-    mq.addEventListener('change', onChange)
-    return () => mq.removeEventListener('change', onChange)
-  }, [])
-
-  // 导航引导：真实底部导航不盖蒙版，点任意一个入口就进入下一步
-  useEffect(() => {
-    if (!open || STEPS[step].key !== 'nav') return
-    // 从「关于」重看引导时先回到首页，保证底部导航真的存在
-    if (window.matchMedia('(max-width: 1023px)').matches) nav.navigate({ name: 'trips' })
-    const onClick = (event: MouseEvent) => {
-      const target = event.target as HTMLElement | null
-      if (!target?.closest('nav')) return
-      window.setTimeout(() => setStep((value) => Math.min(STEPS.length - 1, value + 1)), 180)
-    }
-    document.addEventListener('click', onClick, true)
-    return () => document.removeEventListener('click', onClick, true)
-  }, [open, step])
+  // 引导期间的模型偏好：先同步到共享设置，下一步开始即可生效
+  const [aiOrder, setAIOrder] = useState<AIOrder>(() => getAIPrefs().order)
+  const [localFallback, setLocalFallback] = useState(() => getAIPrefs().localFallback)
+  const chooseAIOrder = (order: AIOrder) => {
+    setAIOrder(order)
+    setAIPrefs({ order })
+  }
+  const chooseFallback = () => {
+    const next = !localFallback
+    setLocalFallback(next)
+    setAIPrefs({ localFallback: next })
+  }
 
   if (!open) return null
 
@@ -280,40 +267,6 @@ export function Onboarding() {
 
   const copy = stepCopy(current.key, tr)
 
-  if (current.key === 'nav' && narrow) {
-    return createPortal(
-      <>
-        <div
-          className="fixed inset-x-0 top-0 z-[35] bg-[#0b0b0a]/55 backdrop-blur-[2px]"
-          style={{ bottom: 'calc(76px + env(safe-area-inset-bottom))' }}
-        />
-        <div
-          className="fixed inset-x-0 z-[45] flex flex-col items-center px-6"
-          style={{ bottom: 'calc(94px + env(safe-area-inset-bottom))' }}
-        >
-          <div
-            className="rounded-2xl border border-line bg-paper px-4 py-3 text-center"
-            style={{ boxShadow: 'var(--shadow-float)' }}
-          >
-            <p className="text-body-sm font-medium text-ink">{tr('点一下底部导航，切换页面')}</p>
-            <p className="mt-1 text-caption text-ink-3">
-              {tr('行程、相册、足迹、账本和我的都在这里')}
-            </p>
-          </div>
-          <HandPointing size={34} weight="fill" className="mt-1 animate-bounce text-white drop-shadow-lg" />
-          <button
-            type="button"
-            className="mt-2 rounded-full bg-paper/90 px-3 py-1 text-caption text-ink-2"
-            onClick={() => setStep((value) => Math.min(STEPS.length - 1, value + 1))}
-          >
-            {tr('跳过这一步')}
-          </button>
-        </div>
-      </>,
-      document.body,
-    )
-  }
-
   return createPortal(
     <div className="fixed inset-0 z-[85] flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={tr('新手引导')}>
       <button
@@ -373,8 +326,62 @@ export function Onboarding() {
             </div>
           ) : null}
 
-          {current.key === 'permissions' ? (
+          {current.key === 'language' ? (
+            <div className="mt-5 grid grid-cols-2 gap-2">
+              {(
+                [
+                  ['zh', '中文', '界面与 AI 回复使用中文'],
+                  ['en', 'English', 'Use English for the interface'],
+                ] as const
+              ).map(([key, label, hint]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setLang(key)}
+                  className={cn(
+                    'press rounded-xl border px-3 py-3 text-left transition-colors',
+                    lang === key
+                      ? 'border-accent bg-accent/10'
+                      : 'border-line bg-surface hover:border-ink-3/40',
+                  )}
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="text-body font-medium text-ink">{label}</span>
+                    {lang === key ? <Check size={15} className="text-accent" /> : null}
+                  </span>
+                  <span className="mt-1 block text-caption leading-4 text-ink-3">{hint}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          {current.key === 'account' ? (
             <div className="mt-5 space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  className="btn-primary h-10 text-note"
+                  onClick={() => {
+                    close()
+                    nav.navigate({ name: 'sync', mode: 'login' })
+                  }}
+                >
+                  登录已有账号
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost h-10 text-note"
+                  onClick={() => {
+                    close()
+                    nav.navigate({ name: 'sync', mode: 'register' })
+                  }}
+                >
+                  注册新账号
+                </button>
+              </div>
+              <p className="text-caption leading-4 text-ink-3">
+                不登录也能先用本地功能；登录后手机、平板与网页会自动同步。
+              </p>
               {permissionRows.map(({ key, Icon, title, description, state, onRequest }) => {
                 const granted = state === 'granted'
                 return (
@@ -415,6 +422,79 @@ export function Onboarding() {
               <p className="pt-0.5 text-caption leading-4 text-ink-3">
                 {tr('都可以跳过，之后在系统设置里随时修改。')}
               </p>
+            </div>
+          ) : null}
+
+          {current.key === 'model' ? (
+            <div className="mt-5 space-y-2">
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    ['cloud-first', '云端优先'],
+                    ['local-first', '本地优先'],
+                    ['local-only', '仅本地'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => chooseAIOrder(key)}
+                    className={cn(
+                      'press rounded-lg border px-2 py-2 text-caption',
+                      aiOrder === key
+                        ? 'border-accent bg-accent/10 font-medium text-accent'
+                        : 'border-line text-ink-2',
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <p className="text-body-sm text-ink">云端失败时用本地规则</p>
+                  <p className="mt-0.5 text-caption leading-4 text-ink-3">
+                    离线也能生成打包清单、行程草稿和花费统计，不需要下载大模型。
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={chooseFallback}
+                  aria-pressed={localFallback}
+                  className={cn(
+                    'press relative h-6 w-11 shrink-0 rounded-full transition-colors',
+                    localFallback ? 'bg-accent' : 'bg-paper-2',
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all',
+                      localFallback ? 'left-[22px]' : 'left-0.5',
+                    )}
+                  />
+                </button>
+              </div>
+              <p className="text-caption leading-4 text-ink-3">
+                所有 AI 都会先尝试云端，再按这里的设置决定是否用本地规则；随时可在「我的 → 模型」修改。
+              </p>
+            </div>
+          ) : null}
+
+          {current.key === 'features' ? (
+            <div className="mt-5 grid grid-cols-2 gap-1.5">
+              {[
+                ['行程', '按天排日程，冲突与体力提醒'],
+                ['相册', '照片按旅程自动归类'],
+                ['足迹', '点亮你去过的城市'],
+                ['账本', '记账、预算与 AI 花费分析'],
+                ['旅伴协作', '评论、投票与同步'],
+                ['模型', '云端优先，离线本地兜底'],
+              ].map(([title, hint]) => (
+                <div key={title} className="rounded-xl border border-line bg-surface px-3 py-2.5">
+                  <p className="text-body-sm font-medium text-ink">{title}</p>
+                  <p className="mt-0.5 text-caption leading-4 text-ink-3">{hint}</p>
+                </div>
+              ))}
             </div>
           ) : null}
 
@@ -466,35 +546,25 @@ function stepCopy(
   tr: (zh: string, vars?: Record<string, string | number>) => string,
 ): { title: string; body: string } {
   switch (key) {
-    case 'nav':
+    case 'language':
       return {
-        title: tr('先从导航开始'),
-        body: tr('手机底部（电脑端在左侧）有五个入口：行程、相册、足迹、账本和我的。点一下任意入口，就能切换页面。'),
+        title: tr('先选首选语言'),
+        body: tr('界面、日期格式和 AI 回复都会使用这个语言；之后在「我的 → 外观与语言」里可以随时切换。'),
       }
-    case 'permissions':
+    case 'account':
       return {
-        title: tr('先给旅记几项权限'),
-        body: tr('位置用于足迹与照片归类，通知用于出发倒计时和日程提醒，相机用于拍摄小票和记录配图；录音可跳过，之后都能在系统设置里修改。'),
+        title: tr('账号与权限'),
+        body: tr('登录后手机、平板和网页自动同步。位置用于足迹与照片归类，通知用于日程提醒，相机用于拍小票；都可以先跳过。'),
       }
-    case 'sections':
+    case 'model':
       return {
-        title: tr('五个入口，各管一件事'),
-        body: tr('行程管理旅行，相册汇总照片，足迹点亮地图，账本记录花费；「我的」里是设置、云同步与会员。'),
+        title: tr('选择 AI 模型顺序'),
+        body: tr('所有 AI 先尝试云端；云端不可用时可以用内置的本地规则兜底，离线也能生成清单、行程草稿和花费统计。'),
       }
-    case 'record':
+    case 'features':
       return {
-        title: tr('写记录，也留足迹'),
-        body: tr('在旅程里写下图文记录、放上照片；到过的地方打卡后，会自动点亮中国省份地图。'),
-      }
-    case 'sync':
-      return {
-        title: tr('多设备共用一份数据'),
-        body: tr('用账号密码登录云同步，手机、平板与网页自动合并。同步码仍然可以用于多人共享。'),
-      }
-    case 'member':
-      return {
-        title: tr('会员解锁 AI 能力'),
-        body: tr('AI 排行程、润色与年度总结需要会员。会员码在「我的 → 云同步 → 会员」兑换，天数会自动累加。'),
+        title: tr('这些功能都在'),
+        body: tr('行程、相册、足迹、账本、旅伴协作与 AI 助手都已就位；可以从底部导航或左侧栏逐个体验。'),
       }
     default:
       return {

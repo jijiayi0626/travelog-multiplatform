@@ -639,6 +639,7 @@ export interface AdminOverview {
   entities: number
   members: number
   photos: { count: number; bytes: number }
+  launches: { total: number; valid: number; todayValid: number }
   registration: { inviteRequired: boolean }
   ai: {
     enabled: boolean
@@ -779,6 +780,62 @@ export async function adminLogout(): Promise<void> {
     /* 退出失败也清本地 */
   }
   saveAdminSession(null)
+}
+
+/** 有效启动上报：每个 App 会话只报一次；未登录也记录，服务端按 IP+UA 去重 */
+export async function logAppLaunch(): Promise<boolean> {
+  const key = 'travelog.launchLogged'
+  try {
+    if (sessionStorage.getItem(key) === '1') return false
+    sessionStorage.setItem(key, '1')
+  } catch {
+    /* 隐私模式继续上报 */
+  }
+  try {
+    await api('/app/launch', {
+      method: 'POST',
+      auth: Boolean(getCloudConfig().token),
+      timeoutMs: 8000,
+      body: {
+        platform: isNativeApp() ? 'app' : 'web',
+        appVersion: __APP_VERSION__,
+      },
+    })
+    return true
+  } catch {
+    try {
+      sessionStorage.removeItem(key)
+    } catch {
+      /* 忽略 */
+    }
+    return false
+  }
+}
+
+export interface LaunchRecord {
+  id: number
+  userId: string
+  ip: string
+  userAgent: string
+  platform: string
+  appVersion: string
+  country: string
+  region: string
+  city: string
+  colo: string
+  valid: boolean
+  createdAt: number
+}
+
+export interface LaunchStats {
+  days: number
+  totals: { total: number; valid: number; ips: number; users: number }
+  daily: Array<{ day: string; total: number; valid: number }>
+  recent: LaunchRecord[]
+}
+
+export function adminLaunchStats(days = 30): Promise<LaunchStats> {
+  return adminApi(`/admin/launches?days=${days}`)
 }
 
 export function adminOverview(): Promise<AdminOverview> {

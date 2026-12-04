@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import type { Plan, Trip } from './types'
+import { listPlans, listTrips } from './repo'
 
 const native = Capacitor.isNativePlatform()
 
@@ -323,5 +324,51 @@ export async function cancelPlanReminder(planId: string): Promise<void> {
     await LocalNotifications.cancel({ notifications: [{ id: numericId(planId) }] })
   } catch {
     /* 不存在时忽略 */
+  }
+}
+
+/**
+ * 启动 / 同步完成后把所有未来日程重新排进系统闹钟。
+ * LocalNotifications 的提醒由系统 AlarmManager 持有，App 关闭后仍会按时触发；
+ * 之前只在编辑单条日程时登记，导致没打开过 App 就收不到提醒。
+ */
+export async function rescheduleAllPlanReminders(): Promise<number> {
+  if (!native) return 0
+  try {
+    const status = await LocalNotifications.checkPermissions()
+    if (status.display !== 'granted') return 0
+    await ensureChannel()
+    const lead = getReminderPrefs().leadMinutes
+    const trips = await listTrips()
+    const now = Date.now()
+    const notifications: Array<{
+      id: number
+      title: string
+      body: string
+      channelId: string
+      schedule: { at: Date; allowWhileIdle: boolean }
+    }> = []
+    for (const trip of trips) {
+      if (trip.startDate <= 0) continue
+      const plans = await listPlans(trip.id)
+      for (const plan of plans) {
+        const at = triggerAt(plan, trip, lead)
+        if (at === null || at <= now) continue
+        notifications.push({
+          id: numericId(plan.id),
+          title: trip.title || '旅记 · 日程提醒',
+          body: `${plan.time} ${plan.title}${plan.place ? ` · ${plan.place}` : ''}`,
+          channelId: CHANNEL_ID,
+          schedule: { at: new Date(at), allowWhileIdle: true },
+        })
+        if (notifications.length >= 80) break
+      }
+      if (notifications.length >= 80) break
+    }
+    if (notifications.length === 0) return 0
+    await LocalNotifications.schedule({ notifications })
+    return notifications.length
+  } catch {
+    return 0
   }
 }

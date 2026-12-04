@@ -13,8 +13,8 @@ android {
         applicationId "com.travellog.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 62
-        versionName "0.0.3.0-rc.1"
+        versionCode 63
+        versionName "0.0.3.0-beta.9"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

@@ -2,19 +2,24 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   ArrowClockwise,
   ArrowLeft,
+  ChartLine,
   CheckCircle,
   WarningCircle,
   Copy,
   Crown,
   Devices,
   DownloadSimple,
+  Gear,
   Images,
+  List,
   MagnifyingGlass,
   PencilSimple,
   Plus,
   SignOut,
   Sparkle,
+  Ticket,
   Trash,
+  UsersThree,
 } from '@phosphor-icons/react'
 import { useI18n, useNav, useToast } from '../lib/app-context'
 import {
@@ -29,6 +34,7 @@ import {
   adminListPhotos,
   adminListUserDevices,
   adminListUsers,
+  adminLaunchStats,
   adminLogin,
   adminLogout,
   adminOverview,
@@ -39,6 +45,7 @@ import {
   adminTestAI,
   ApiError,
   getAdminSession,
+  reverseGeocode,
   type AccountDevice,
   type AdminAITestResult,
   type AdminCode,
@@ -48,6 +55,7 @@ import {
   type AdminPhotoPage,
   type AdminSettings,
   type AdminUser,
+  type LaunchStats,
 } from '../lib/cloud'
 import { copyText, formatDateCn, relativeTime } from '../lib/utils'
 import { cn } from '../lib/cn'
@@ -63,7 +71,7 @@ import {
   StatTile,
 } from '../components/ui'
 
-type Tab = 'users' | 'codes' | 'photos' | 'ai' | 'site'
+type Tab = 'users' | 'codes' | 'photos' | 'launches' | 'ai' | 'site'
 
 export function AdminPage({ embedded = false }: { embedded?: boolean }) {
   const nav = useNav()
@@ -92,6 +100,12 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
   const [savingUser, setSavingUser] = useState(false)
   const [devices, setDevices] = useState<AccountDevice[]>([])
   const [devicesLoading, setDevicesLoading] = useState(false)
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window === 'undefined' ? true : window.matchMedia('(min-width: 1024px)').matches,
+  )
+  const [launchStats, setLaunchStats] = useState<LaunchStats | null>(null)
+  const [launchDays, setLaunchDays] = useState(30)
+  const [launchLoading, setLaunchLoading] = useState(false)
 
   const signedIn = Boolean(session?.token)
 
@@ -158,6 +172,24 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
       setLoggingIn(false)
     }
   }
+
+  const loadLaunches = useCallback(async (days: number) => {
+    setLaunchLoading(true)
+    try {
+      setLaunchStats(await adminLaunchStats(days))
+    } catch (error) {
+      handleError(error)
+    } finally {
+      setLaunchLoading(false)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    if (!signedIn || tab !== 'launches') return
+    void loadLaunches(launchDays)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signedIn, tab, launchDays])
 
   const refreshDevices = async (userId: string) => {
     setDevicesLoading(true)
@@ -317,7 +349,59 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
         </button>
       </div>
 
-      <div className="mx-auto mt-4 w-full max-w-[860px] space-y-4 pb-6">
+      <div className="mx-auto mt-4 flex w-full max-w-[1120px] flex-col gap-4 pb-6 lg:flex-row lg:items-start lg:gap-5">
+        <aside
+          className={cn(
+            'w-full shrink-0 lg:sticky lg:top-4',
+            sidebarOpen ? 'lg:w-[196px]' : 'lg:w-[58px]',
+          )}
+        >
+          <div className="rounded-2xl border border-line bg-surface p-1.5">
+            <button
+              type="button"
+              aria-label={sidebarOpen ? tr('收起侧边栏') : tr('展开侧边栏')}
+              onClick={() => setSidebarOpen((value) => !value)}
+              className="press flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-caption text-ink-3 hover:bg-paper-2 hover:text-ink"
+            >
+              <List size={16} className="shrink-0" />
+              {sidebarOpen ? <span className="truncate">{tr('收起侧边栏')}</span> : null}
+            </button>
+            <nav className="mt-1 space-y-1">
+              {(
+                [
+                  ['users', UsersThree, '用户'],
+                  ['codes', Ticket, '会员码 / 邀请码'],
+                  ['photos', Images, '照片'],
+                  ['launches', ChartLine, '启动统计'],
+                  ['ai', Sparkle, 'AI 接口'],
+                  ['site', Gear, '站点'],
+                ] as const
+              ).map(([key, Icon, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-current={tab === key ? 'page' : undefined}
+                  title={tr(label)}
+                  onClick={() => {
+                    if (key === 'photos') setPhotoQuery('')
+                    setTab(key)
+                  }}
+                  className={cn(
+                    'press flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-body-sm transition-colors',
+                    tab === key
+                      ? 'bg-accent-soft font-medium text-accent'
+                      : 'text-ink-2 hover:bg-paper-2 hover:text-ink',
+                  )}
+                >
+                  <Icon size={16} className="shrink-0" />
+                  {sidebarOpen ? <span className="min-w-0 truncate">{tr(label)}</span> : null}
+                </button>
+              ))}
+            </nav>
+          </div>
+        </aside>
+
+        <div className="min-w-0 flex-1 space-y-4">
         <section className="grid grid-cols-2 gap-3 sm:grid-cols-6">
           <div className="card p-3.5">
             <StatTile label={tr('用户')} value={String(overview?.users ?? '—')} />
@@ -326,7 +410,11 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
             <StatTile label={tr('会员')} value={String(overview?.members ?? '—')} />
           </div>
           <div className="card p-3.5">
-            <StatTile label={tr('7 日活跃')} value={String(overview?.active7Days ?? '—')} />
+            <StatTile
+              label={tr('有效启动')}
+              value={String(overview?.launches.valid ?? '—')}
+              sub={overview ? tr('今日 {n}', { n: overview.launches.todayValid }) : undefined}
+            />
           </div>
           <div className="card p-3.5">
             <StatTile label={tr('云端实体')} value={String(overview?.entities ?? '—')} />
@@ -353,22 +441,6 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
             />
           </div>
         </section>
-
-        <SegmentedTabs
-          value={tab}
-          options={[
-            { value: 'users', label: tr('用户') },
-            { value: 'codes', label: tr('会员码 / 邀请码') },
-            { value: 'photos', label: tr('照片') },
-            { value: 'ai', label: tr('AI 接口') },
-            { value: 'site', label: tr('站点') },
-          ]}
-          onChange={(next) => {
-            if (next === 'photos') setPhotoQuery('')
-            setTab(next)
-          }}
-          className="max-w-[560px]"
-        />
 
         {tab === 'users' ? (
           <section className="space-y-3">
@@ -592,6 +664,138 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
 
         {tab === 'photos' ? <PhotosPanel onError={handleError} initialQuery={photoQuery} /> : null}
 
+        {tab === 'launches' ? (
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-body font-medium text-ink">{tr('有效启动')}</h2>
+                <p className="mt-0.5 text-caption text-ink-3">
+                  {tr('同一 IP + 设备 10 分钟内只算一次；未登录也会记录。')}
+                </p>
+              </div>
+              <div className="flex gap-1.5">
+                {[7, 30, 90].map((days) => (
+                  <button
+                    key={days}
+                    type="button"
+                    className={cn(
+                      'chip px-2.5 py-1 text-caption',
+                      launchDays === days && 'chip-active',
+                    )}
+                    onClick={() => setLaunchDays(days)}
+                  >
+                    {tr('{n} 天', { n: days })}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="chip px-2.5 py-1 text-caption"
+                  disabled={launchLoading}
+                  onClick={() => void loadLaunches(launchDays)}
+                >
+                  {launchLoading ? tr('加载中…') : tr('刷新')}
+                </button>
+              </div>
+            </div>
+
+            {launchStats ? (
+              <>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div className="card p-3">
+                    <StatTile label={tr('有效启动')} value={String(launchStats.totals.valid)} />
+                  </div>
+                  <div className="card p-3">
+                    <StatTile label={tr('全部记录')} value={String(launchStats.totals.total)} />
+                  </div>
+                  <div className="card p-3">
+                    <StatTile label={tr('独立 IP')} value={String(launchStats.totals.ips)} />
+                  </div>
+                  <div className="card p-3">
+                    <StatTile label={tr('登录用户')} value={String(launchStats.totals.users)} />
+                  </div>
+                </div>
+
+                {launchStats.daily.length > 0 ? (
+                  <div className="rounded-2xl border border-line bg-surface p-3">
+                    <p className="text-caption text-ink-3">{tr('按天趋势')}</p>
+                    <div className="mt-2 space-y-1">
+                      {launchStats.daily.slice(0, 14).map((row) => (
+                        <div key={row.day} className="flex items-center gap-2 text-caption">
+                          <span className="w-20 shrink-0 tabular-nums text-ink-3">{row.day}</span>
+                          <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-paper-2">
+                            <div
+                              className="h-full rounded-full bg-accent"
+                              style={{
+                                width: `${Math.min(
+                                  100,
+                                  (row.valid / Math.max(1, launchStats.totals.valid)) * 100,
+                                )}%`,
+                              }}
+                            />
+                          </div>
+                          <span className="w-14 shrink-0 text-right tabular-nums text-ink-2">
+                            {row.valid}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="space-y-2">
+                  {launchStats.recent.map((row) => (
+                    <article key={row.id} className="card space-y-1 p-3">
+                      <div className="flex items-center gap-2">
+                        <span className="min-w-0 flex-1 truncate text-body-sm font-medium text-ink">
+                          {row.city || row.region || row.country || tr('未知地区')}
+                          {row.city && row.region ? (
+                            <span className="ml-1 text-caption font-normal text-ink-3">
+                              {row.region}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span
+                          className={cn(
+                            'shrink-0 rounded-full px-1.5 py-0.5 text-caption',
+                            row.valid
+                              ? 'bg-accent-soft text-accent'
+                              : 'bg-paper-2 text-ink-3',
+                          )}
+                        >
+                          {row.valid ? tr('有效') : tr('去重')}
+                        </span>
+                        <span className="shrink-0 text-caption text-ink-3">
+                          {relativeTime(row.createdAt)}
+                        </span>
+                      </div>
+                      <p className="font-mono text-caption text-ink-2">
+                        {row.ip || tr('未知 IP')}
+                        {row.platform ? ` · ${row.platform}` : ''}
+                        {row.appVersion ? ` · v${row.appVersion}` : ''}
+                      </p>
+                      <p className="truncate text-caption text-ink-3">
+                        {row.userId ? tr('已登录') : tr('未登录')} · {row.userAgent || tr('无设备信息')}
+                      </p>
+                    </article>
+                  ))}
+                  {launchStats.recent.length === 0 ? (
+                    <EmptyState
+                      icon={<ChartLine size={20} />}
+                      title={tr('还没有启动记录')}
+                      hint={tr('安装新版本并打开一次，这里就会出现在线地区与次数。')}
+                    />
+                  ) : null}
+                </div>
+              </>
+            ) : launchLoading ? (
+              <SkeletonList rows={3} />
+            ) : null}
+
+            <GeoTestCard onError={handleError} />
+          </section>
+        ) : null}
+
+
         {tab === 'ai' && settings ? (
           <AISettings
             settings={settings}
@@ -603,6 +807,7 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
         {tab === 'site' && settings ? (
           <SiteSettings settings={settings} onSaved={() => void load()} onError={handleError} />
         ) : null}
+        </div>
       </div>
 
       <Sheet
@@ -742,6 +947,78 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
           }
         }}
       />
+    </div>
+  )
+}
+
+function GeoTestCard({ onError }: { onError: (error: unknown) => void }) {
+  const { tr } = useI18n()
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<{
+    label: string
+    street: string
+    name: string
+    coords: string
+  } | null>(null)
+
+  const run = () => {
+    if (busy) return
+    if (!navigator.geolocation) {
+      onError(new Error(tr('当前浏览器不支持定位')))
+      return
+    }
+    setBusy(true)
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        void (async () => {
+          try {
+            const geo = await reverseGeocode(position.coords.latitude, position.coords.longitude)
+            setResult({
+              label:
+                geo.areaLabel ||
+                [geo.province, geo.city, geo.district, geo.street].filter(Boolean).join(' · '),
+              street: geo.street || '',
+              name: geo.name || '',
+              coords: `${position.coords.latitude.toFixed(5)}, ${position.coords.longitude.toFixed(5)}`,
+            })
+          } catch (error) {
+            onError(error)
+          } finally {
+            setBusy(false)
+          }
+        })()
+      },
+      () => {
+        setBusy(false)
+        onError(new Error(tr('定位失败：请允许浏览器定位并打开系统定位')))
+      },
+      { enableHighAccuracy: true, timeout: 12000 },
+    )
+  }
+
+  return (
+    <div className="rounded-2xl border border-line bg-surface p-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <p className="text-body-sm text-ink">{tr('定位测试（到街道）')}</p>
+          <p className="mt-0.5 text-caption leading-4 text-ink-3">
+            {tr('用当前浏览器坐标反查省市区与街道，确认定位精度。')}
+          </p>
+        </div>
+        <button type="button" className="chip shrink-0 px-2.5 py-1 text-caption" onClick={run} disabled={busy}>
+          {busy ? tr('定位中…') : tr('测试定位')}
+        </button>
+      </div>
+      {result ? (
+        <div className="mt-2 rounded-xl bg-paper-2/60 px-3 py-2 text-caption leading-5 text-ink-2">
+          <p>{result.label || tr('没有解析到行政区')}</p>
+          <p className="text-ink-3">
+            {result.street ? tr('街道：{name}', { name: result.street }) : tr('街道：未解析到')}
+            {result.name ? ` · ${result.name}` : ''}
+          </p>
+          <p className="tabular-nums text-ink-3">{result.coords}</p>
+        </div>
+      ) : null}
     </div>
   )
 }

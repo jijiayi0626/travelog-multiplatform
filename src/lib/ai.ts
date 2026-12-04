@@ -1,6 +1,23 @@
 import { aiComplete, isSignedIn } from './cloud'
 import { runAIJob } from './ai-jobs'
 import type { ExpenseCategory, PlanKind } from './types'
+import { getAIPrefs, isLocalFirst, isLocalOnly } from './ai-prefs'
+import {
+  localAnswer,
+  localCollabSummary,
+  localPackingList,
+  localPlan,
+  localPlanAdvice,
+  localPolish,
+  localSpendingAnalysis,
+  localTripNote,
+  localYearSummary,
+} from './local-ai'
+
+/** 云端失败时是否允许回退到本地规则 */
+function canFallback(): boolean {
+  return getAIPrefs().localFallback
+}
 
 export class AIUnavailableError extends Error {
   constructor(message = 'AI 不可用：请先在「云同步」登录，并确认服务端已配置 AI 接口') {
@@ -14,6 +31,20 @@ function ensureReady(): void {
 
 /** 润色一段游记文字，保留事实，只提升画面感 */
 export async function polishMoment(
+  content: string,
+  context: { trip?: string; location?: string; date?: string },
+): Promise<string> {
+  if (content.trim().length < 4) throw new Error('文字太短，先写几句再润色')
+  if (isLocalOnly() || isLocalFirst()) return localPolish(content)
+  try {
+    return await polishMomentCloud(content, context)
+  } catch (error) {
+    if (!canFallback()) throw error
+    return localPolish(content)
+  }
+}
+
+async function polishMomentCloud(
   content: string,
   context: { trip?: string; location?: string; date?: string },
 ): Promise<string> {
@@ -65,6 +96,21 @@ const PLAN_SYSTEM =
   '同一天不要重复同一类型的活动；title 不超过 20 字，place 可留空，note 不超过 30 字。'
 
 export async function generatePlan(input: {
+  destination: string
+  days: number
+  style?: string
+  budget?: string
+}): Promise<GeneratedPlanItem[]> {
+  if (isLocalOnly() || isLocalFirst()) return localPlan(input)
+  try {
+    return await generatePlanCloud(input)
+  } catch (error) {
+    if (!canFallback()) throw error
+    return localPlan(input)
+  }
+}
+
+async function generatePlanCloud(input: {
   destination: string
   days: number
   style?: string
@@ -125,7 +171,33 @@ const CATEGORY_SYSTEM =
   '你是记账分类助手。根据备注判断消费分类，只输出其中一个英文单词：' +
   'food, transport, stay, ticket, shopping, other。不要输出其他内容。'
 
+const LOCAL_CATEGORY_RULES: Array<[RegExp, ExpenseCategory]> = [
+  [/饭|餐|吃|咖啡|奶茶|早餐|午餐|晚餐|火锅|烧烤|小吃/, 'food'],
+  [/地铁|公交|打车|出租|高铁|火车|机票|加油|停车|船票/, 'transport'],
+  [/酒店|民宿|住宿|房费|客栈/, 'stay'],
+  [/门票|景区|博物馆|演出|展览|滑雪/, 'ticket'],
+  [/买|购物|超市|纪念品|礼物|商场|免税/, 'shopping'],
+]
+
+function localGuessCategory(note: string): ExpenseCategory | null {
+  const text = note.trim()
+  if (!text) return null
+  const hit = LOCAL_CATEGORY_RULES.find(([pattern]) => pattern.test(text))
+  return hit ? hit[1] : 'other'
+}
+
 export async function guessCategory(note: string, amount?: number): Promise<ExpenseCategory | null> {
+  const local = localGuessCategory(note)
+  if (isLocalOnly() || isLocalFirst()) return local
+  try {
+    const cloud = await guessCategoryCloud(note, amount)
+    return cloud ?? (canFallback() ? local : null)
+  } catch {
+    return canFallback() ? local : null
+  }
+}
+
+async function guessCategoryCloud(note: string, amount?: number): Promise<ExpenseCategory | null> {
   if (!isSignedIn() || !note.trim()) return null
   try {
     const result = await aiComplete(
@@ -144,6 +216,16 @@ export async function guessCategory(note: string, amount?: number): Promise<Expe
 
 /** 给旅程写一段开场白（用于封面备注建议） */
 export async function suggestTripNote(destination: string, days: number): Promise<string> {
+  if (isLocalOnly() || isLocalFirst()) return localTripNote(destination, days)
+  try {
+    return await suggestTripNoteCloud(destination, days)
+  } catch (error) {
+    if (!canFallback()) throw error
+    return localTripNote(destination, days)
+  }
+}
+
+async function suggestTripNoteCloud(destination: string, days: number): Promise<string> {
   ensureReady()
   const system = '你是中文旅行编辑。写一句 20–36 字的旅程开场白，克制、有画面、不用感叹号。只输出这一句。'
   const job = await runAIJob({
@@ -164,6 +246,21 @@ const PACKING_SYSTEM =
   '不要重复，不要写"等""之类"，不要包含具体品牌。'
 
 export async function generatePackingList(input: {
+  destination: string
+  days: number
+  month?: number
+  note?: string
+}): Promise<string[]> {
+  if (isLocalOnly() || isLocalFirst()) return localPackingList(input)
+  try {
+    return await generatePackingListCloud(input)
+  } catch (error) {
+    if (!canFallback()) throw error
+    return localPackingList(input)
+  }
+}
+
+async function generatePackingListCloud(input: {
   destination: string
   days: number
   month?: number
@@ -224,6 +321,17 @@ export async function generatePackingList(input: {
 /* ---------------- 旅行问答 ---------------- */
 
 export async function answerTripQuestion(context: string, question: string): Promise<string> {
+  if (!question.trim()) throw new Error('先写一个想问的问题')
+  if (isLocalOnly() || isLocalFirst()) return localAnswer(context, question)
+  try {
+    return await answerTripQuestionCloud(context, question)
+  } catch (error) {
+    if (!canFallback()) throw error
+    return localAnswer(context, question)
+  }
+}
+
+async function answerTripQuestionCloud(context: string, question: string): Promise<string> {
   ensureReady()
   if (!question.trim()) throw new Error('先写一个想问的问题')
   const system =
@@ -244,6 +352,20 @@ export async function answerTripQuestion(context: string, question: string): Pro
 /* ---------------- 行程调整建议 ---------------- */
 
 export async function suggestPlanAdjustments(input: {
+  destination: string
+  days: number
+  issues: string[]
+}): Promise<string> {
+  if (isLocalOnly() || isLocalFirst()) return localPlanAdvice(input.issues)
+  try {
+    return await suggestPlanAdjustmentsCloud(input)
+  } catch (error) {
+    if (!canFallback()) throw error
+    return localPlanAdvice(input.issues)
+  }
+}
+
+async function suggestPlanAdjustmentsCloud(input: {
   destination: string
   days: number
   issues: string[]
@@ -273,6 +395,24 @@ export async function suggestPlanAdjustments(input: {
 /* ---------------- 花费洞察 ---------------- */
 
 export async function analyzeTripSpending(input: {
+  title: string
+  destination: string
+  days: number
+  total: number
+  budget: number
+  categories: string
+  count: number
+}): Promise<string> {
+  if (isLocalOnly() || isLocalFirst()) return localSpendingAnalysis(input)
+  try {
+    return await analyzeTripSpendingCloud(input)
+  } catch (error) {
+    if (!canFallback()) throw error
+    return localSpendingAnalysis(input)
+  }
+}
+
+async function analyzeTripSpendingCloud(input: {
   title: string
   destination: string
   days: number
@@ -312,6 +452,20 @@ export async function summarizeCollaboration(input: {
   comments: string[]
   polls: string[]
 }): Promise<string> {
+  if (isLocalOnly() || isLocalFirst()) return localCollabSummary(input)
+  try {
+    return await summarizeCollaborationCloud(input)
+  } catch (error) {
+    if (!canFallback()) throw error
+    return localCollabSummary(input)
+  }
+}
+
+async function summarizeCollaborationCloud(input: {
+  tripTitle: string
+  comments: string[]
+  polls: string[]
+}): Promise<string> {
   ensureReady()
   const system =
     '你是旅伴协作助理。阅读大家的评论和投票，用 3–5 行总结：已经形成的共识、还没决定的分歧、需要谁去做什么。' +
@@ -338,6 +492,25 @@ export async function summarizeCollaboration(input: {
 /* ---------------- 年度回顾 ---------------- */
 
 export async function summarizeYear(input: {
+  year: number
+  trips: number
+  days: number
+  cities: number
+  photos: number
+  totalCny: number
+  topCategories: string
+  longestTrip?: string
+}): Promise<string> {
+  if (isLocalOnly() || isLocalFirst()) return localYearSummary(input)
+  try {
+    return await summarizeYearCloud(input)
+  } catch (error) {
+    if (!canFallback()) throw error
+    return localYearSummary(input)
+  }
+}
+
+async function summarizeYearCloud(input: {
   year: number
   trips: number
   days: number
