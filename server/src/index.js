@@ -437,11 +437,87 @@ async function handleAdminOverview(request, env) {
   )
 }
 
+/** 用 IP 粗略定位（免密钥），拿不到就返回 null，不阻塞启动上报 */
+async function ipLocate(ip) {
+  if (!ip || /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) return null
+  try {
+    const response = await fetch(`https://ipwho.is/${encodeURIComponent(ip)}`, {
+      signal: AbortSignal.timeout(3000),
+      cf: { cacheTtl: 86400 },
+    })
+    if (!response.ok) return null
+    const data = await response.json()
+    if (!data || data.success === false) return null
+    const lat = Number(data.latitude)
+    const lon = Number(data.longitude)
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null
+    return {
+      lat,
+      lon,
+      city: data.city || '',
+      region: data.region || '',
+      country: data.country || '',
+    }
+  } catch {
+    return null
+  }
+}
+
+/** 后台补全启动记录的地区 / 街道：先逆地理坐标，没有坐标再用 IP 粗略定位 */
+async function enrichLaunchRecord(env, id, point, info) {
+  let target = point
+  if (!target) {
+    const located = await ipLocate(info.ip)
+    if (!located) return
+    target = { lat: located.lat, lon: located.lon }
+    await env.DB.prepare(
+      `UPDATE app_launches
+       SET city = COALESCE(NULLIF(city, ''), ?),
+           region = COALESCE(NULLIF(region, ''), ?),
+           country = COALESCE(NULLIF(country, ''), ?)
+       WHERE id = ?`,
+    )
+      .bind(located.city, located.region, located.country, id)
+      .run()
+      .catch(() => {})
+  }
+  const geo = await photonReverse(target.lat, target.lon)
+  if (!geo) {
+    await env.DB.prepare('UPDATE app_launches SET latitude = ?, longitude = ? WHERE id = ?')
+      .bind(target.lat, target.lon, id)
+      .run()
+      .catch(() => {})
+    return
+  }
+  await env.DB.prepare(
+    `UPDATE app_launches
+     SET latitude = ?, longitude = ?,
+         street = COALESCE(NULLIF(?, ''), street),
+         area_label = COALESCE(NULLIF(?, ''), area_label),
+         city = COALESCE(NULLIF(city, ''), ?),
+         region = COALESCE(NULLIF(region, ''), ?),
+         country = COALESCE(NULLIF(country, ''), ?)
+     WHERE id = ?`,
+  )
+    .bind(
+      target.lat,
+      target.lon,
+      geo.street || '',
+      geo.areaLabel || '',
+      geo.city || '',
+      geo.province || '',
+      geo.country || '',
+      id,
+    )
+    .run()
+    .catch(() => {})
+}
+
 /**
- * 有效启动上报：不要求登录，未登录也记录 IP / 地区，用于统计真实打开次数。
+ * 有效启动上报：不要求登录，未登录也记录 IP / 地区 / 街道，用于统计真实打开次数。
  * 同一 IP + UA 在 10 分钟内重复打开只算一次，避免刷新页面刷次数。
  */
-async function handleAppLaunch(request, env) {
+async function handleAppLaunch(request, env, ctx) {
   const info = clientInfo(request)
   let body = {}
   try {
@@ -451,6 +527,15 @@ async function handleAppLaunch(request, env) {
   }
   const platform = String(body.platform || '').slice(0, 40)
   const appVersion = String(body.appVersion || '').slice(0, 40)
+  const bodyLat = Number(body.latitude)
+  const bodyLon = Number(body.longitude)
+  const hasCoords =
+    Number.isFinite(bodyLat) &&
+    Number.isFinite(bodyLon) &&
+    Math.abs(bodyLat) <= 90 &&
+    Math.abs(bodyLon) <= 180 &&
+    !(bodyLat === 0 && bodyLon === 0)
+
   const token = bearerToken(request)
   let userId = ''
   if (token) {
@@ -480,10 +565,11 @@ async function handleAppLaunch(request, env) {
     .first()
   const valid = recent ? 0 : 1
 
-  await env.DB.prepare(
+  const inserted = await env.DB.prepare(
     `INSERT INTO app_launches
-       (user_id, ip, user_agent, platform, app_version, country, region, city, colo, asn, valid, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (user_id, ip, user_agent, platform, app_version, country, region, city,
+        latitude, longitude, colo, asn, valid, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       userId || null,
@@ -494,12 +580,22 @@ async function handleAppLaunch(request, env) {
       info.country,
       info.region,
       info.city,
+      hasCoords ? bodyLat : null,
+      hasCoords ? bodyLon : null,
       info.colo,
       info.asn,
       valid,
       now,
     )
     .run()
+
+  const launchId = inserted?.meta?.last_row_id
+  if (launchId) {
+    const point = hasCoords ? { lat: bodyLat, lon: bodyLon } : null
+    const task = enrichLaunchRecord(env, launchId, point, info)
+    if (ctx?.waitUntil) ctx.waitUntil(task)
+    else void task
+  }
 
   if (Math.random() < 0.05) {
     await env.DB.prepare('DELETE FROM app_launches WHERE created_at < ?')
@@ -537,7 +633,8 @@ async function handleAdminLaunches(request, env, url) {
       .all(),
     env.DB.prepare(
       `SELECT id, user_id, ip, user_agent, platform, app_version,
-              country, region, city, colo, valid, created_at
+              country, region, city, street, area_label, latitude, longitude,
+              colo, valid, created_at
        FROM app_launches ORDER BY created_at DESC LIMIT 100`,
     ).all(),
   ])
@@ -562,6 +659,10 @@ async function handleAdminLaunches(request, env, url) {
         country: row.country || '',
         region: row.region || '',
         city: row.city || '',
+        street: row.street || '',
+        areaLabel: row.area_label || '',
+        latitude: row.latitude ?? null,
+        longitude: row.longitude ?? null,
         colo: row.colo || '',
         valid: Boolean(row.valid),
         createdAt: row.created_at,
@@ -2650,8 +2751,58 @@ async function handlePOI(request, env, url) {
 }
 
 /**
+ * Photon（komoot）逆地理：免密钥、支持街道级地址，作为首选。
+ * 文档：https://photon.komoot.io
+ */
+async function photonReverse(lat, lon) {
+  try {
+    const params = new URLSearchParams({
+      lat: String(lat),
+      lon: String(lon),
+      limit: '1',
+    })
+    const response = await fetch(`https://photon.komoot.io/reverse?${params.toString()}`, {
+      headers: { 'User-Agent': 'Travelog/1.9 (personal travel diary)' },
+      signal: AbortSignal.timeout(6000),
+      cf: { cacheTtl: 86400 },
+    })
+    if (!response.ok) return null
+    const data = await response.json()
+    const feature = data?.features?.[0]
+    if (!feature) return null
+    const p = feature.properties || {}
+    const street = [p.street, p.housenumber].filter(Boolean).join(' ').trim() || p.name || ''
+    const district = p.district || p.locality || p.suburb || ''
+    const city = p.city || p.town || p.village || ''
+    const province = p.state || p.county || ''
+    const country = p.country || ''
+    const countryCode = String(p.countrycode || '').toUpperCase()
+    const parts = [province, city, district, street]
+      .map((value) => String(value || '').trim())
+      .filter((value, index, list) => value && list.indexOf(value) === index)
+    return {
+      found: Boolean(street || district || city),
+      name: p.name || street,
+      displayName: parts.join(' · '),
+      country,
+      countryCode,
+      province,
+      city,
+      district,
+      street,
+      areaLabel: parts.join(' · '),
+      latitude: lat,
+      longitude: lon,
+      source: 'photon',
+    }
+  } catch {
+    return null
+  }
+}
+
+/**
  * 逆地理编码：把坐标解析到区县 / 街道，供手动打卡与自动打卡使用。
- * 通过 Cloudflare 缓存降低对 Nominatim 的请求量。
+ * 优先使用 Photon（街道级、免密钥），失败再回退 Nominatim。
  */
 async function handleReverseGeo(request, env, url) {
   const lat = Number(url.searchParams.get('lat'))
@@ -2660,6 +2811,9 @@ async function handleReverseGeo(request, env, url) {
     throw new HttpError(400, '缺少坐标')
   }
   await rateLimit(env, bucketKey(request, 'reverse-geo'), 180, 3600, '定位解析太频繁，请稍后再试')
+
+  const photon = await photonReverse(lat, lon)
+  if (photon?.found) return json(photon, 200, env, request)
 
   const params = new URLSearchParams({
     lat: String(lat),
@@ -3108,7 +3262,7 @@ async function handleApi(request, env, url, ctx) {
 
   if (route === 'GET /api/app/latest') return await handleAppLatest(request, env)
   if (route === 'GET /api/app/releases') return await handleAppReleases(request, env)
-  if (route === 'POST /api/app/launch') return await handleAppLaunch(request, env)
+  if (route === 'POST /api/app/launch') return await handleAppLaunch(request, env, ctx)
 
   if (route === 'GET /api/health') {
     const ai = await loadEndpoints(env).catch(() => null)

@@ -783,7 +783,10 @@ export async function adminLogout(): Promise<void> {
 }
 
 /** 有效启动上报：每个 App 会话只报一次；未登录也记录，服务端按 IP+UA 去重 */
-export async function logAppLaunch(): Promise<boolean> {
+export async function logAppLaunch(point?: {
+  latitude: number
+  longitude: number
+}): Promise<boolean> {
   const key = 'travelog.launchLogged'
   try {
     if (sessionStorage.getItem(key) === '1') return false
@@ -795,10 +798,11 @@ export async function logAppLaunch(): Promise<boolean> {
     await api('/app/launch', {
       method: 'POST',
       auth: Boolean(getCloudConfig().token),
-      timeoutMs: 8000,
+      timeoutMs: 12000,
       body: {
         platform: isNativeApp() ? 'app' : 'web',
         appVersion: __APP_VERSION__,
+        ...(point ? { latitude: point.latitude, longitude: point.longitude } : {}),
       },
     })
     return true
@@ -822,6 +826,10 @@ export interface LaunchRecord {
   country: string
   region: string
   city: string
+  street: string
+  areaLabel: string
+  latitude: number | null
+  longitude: number | null
   colo: string
   valid: boolean
   createdAt: number

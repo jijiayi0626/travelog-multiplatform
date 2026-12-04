@@ -747,10 +747,10 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
                     <article key={row.id} className="card space-y-1 p-3">
                       <div className="flex items-center gap-2">
                         <span className="min-w-0 flex-1 truncate text-body-sm font-medium text-ink">
-                          {row.city || row.region || row.country || tr('未知地区')}
-                          {row.city && row.region ? (
+                          {row.street || row.areaLabel || row.city || row.region || row.country || tr('未知地区')}
+                          {row.street && (row.city || row.region) ? (
                             <span className="ml-1 text-caption font-normal text-ink-3">
-                              {row.region}
+                              {row.city || row.region}
                             </span>
                           ) : null}
                         </span>
@@ -773,6 +773,14 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
                         {row.platform ? ` · ${row.platform}` : ''}
                         {row.appVersion ? ` · v${row.appVersion}` : ''}
                       </p>
+                      {row.latitude != null && row.longitude != null ? (
+                        <p className="tabular-nums text-caption text-ink-3">
+                          {row.latitude.toFixed(5)}, {row.longitude.toFixed(5)}
+                        </p>
+                      ) : null}
+                      {row.areaLabel && row.areaLabel !== row.street ? (
+                        <p className="truncate text-caption text-ink-3">{row.areaLabel}</p>
+                      ) : null}
                       <p className="truncate text-caption text-ink-3">
                         {row.userId ? tr('已登录') : tr('未登录')} · {row.userAgent || tr('无设备信息')}
                       </p>

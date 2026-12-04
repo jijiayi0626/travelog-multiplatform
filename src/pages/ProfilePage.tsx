@@ -1558,6 +1558,14 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean }) {
         <p className="rounded-xl bg-paper-2/60 p-3 text-caption leading-4 text-ink-3">
           {tr('当前：{order}。本地规则只使用你已有的数据，不会编造地点与花费。')}
         </p>
+
+        <button
+          type="button"
+          className="btn-ghost h-10 w-full text-note"
+          onClick={() => nav.navigate({ name: 'localAi' })}
+        >
+          {tr('打开本地 AI 助手（完全离线）')}
+        </button>
       </div>
     </SettingsGroup>
   )

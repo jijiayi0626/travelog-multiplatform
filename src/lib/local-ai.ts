@@ -210,3 +210,119 @@ export function localTripNote(destination: string, days: number): string {
   const place = destination || '这里'
   return `${days} 天，去${place}走走，把日子过得慢一点。`
 }
+
+export interface LocalAIData {
+  trips: Array<{
+    title: string
+    destination: string
+    startDate: number
+    endDate: number
+    budget: number
+  }>
+  stats: {
+    trips: number
+    days: number
+    cities: number
+    photos: number
+    totalCny: number
+    topCategory?: string
+  }
+  cities: string[]
+}
+
+function formatLocalMoney(value: number): string {
+  return `¥${Math.round(value).toLocaleString('zh-CN')}`
+}
+
+function tripRangeText(days: number): string {
+  return days <= 0 ? '日期待定' : `${days} 天`
+}
+
+/** 本地 AI 助手：根据设备里的真实数据回答，完全离线 */
+export function localAssistantReply(question: string, data: LocalAIData): string {
+  const q = question.trim()
+  if (!q) return '想问点什么？比如花费、下一趟行程、去过哪些城市。'
+  const now = Date.now()
+  const upcoming = [...data.trips]
+    .filter((trip) => trip.startDate > 0)
+    .sort((a, b) => a.startDate - b.startDate)
+  const next = upcoming.find((trip) => (trip.endDate || trip.startDate) >= now) || upcoming[0]
+  const nextDays =
+    next && next.startDate > 0
+      ? Math.max(1, Math.round((next.endDate - next.startDate) / 864e5) + 1)
+      : 0
+
+  if (/你好|hi|hello|在吗|嗨/i.test(q) && q.length <= 8) {
+    return `在的。我完全在本地运行，现在能看到 ${data.stats.trips} 段旅程、${data.stats.cities} 座城市和 ${formatLocalMoney(data.stats.totalCny)} 花费。想问哪一块？`
+  }
+
+  if (/花费|预算|钱|开销|花了|贵/.test(q)) {
+    if (data.stats.trips === 0) return '还没有记账数据，先在旅程里记几笔，我就能帮你算花费。'
+    const average = data.stats.days > 0 ? data.stats.totalCny / data.stats.days : 0
+    const lines = [
+      `· 目前共记录 ${data.stats.trips} 段旅程，总花费 ${formatLocalMoney(data.stats.totalCny)}。`,
+    ]
+    if (data.stats.days > 0) {
+      lines.push(`· 按 ${data.stats.days} 天算，平均每天约 ${formatLocalMoney(average)}。`)
+    }
+    if (data.stats.topCategory) lines.push(`· 占比最高的是${data.stats.topCategory}。`)
+    const withBudget = data.trips.filter((trip) => trip.budget > 0)
+    if (withBudget.length > 0) {
+      lines.push(`· 有 ${withBudget.length} 段旅程设置了预算，可在账本里对比。`)
+    }
+    return lines.join('\n')
+  }
+
+  if (/打包|带什么|行李|清单/.test(q)) {
+    if (!next) return '还没有行程。先建一段旅程，我可以按季节和目的地生成打包清单。'
+    const days = nextDays
+    const items = localPackingList({
+      destination: next.destination || next.title,
+      days,
+    })
+    return `去${next.destination || next.title}（${tripRangeText(days)}）建议带：\n${items
+      .slice(0, 12)
+      .map((item) => `· ${item}`)
+      .join('\n')}`
+  }
+
+  if (/下一趟|接下来|即将|最近.*行程|行程安排|计划/.test(q)) {
+    if (!next) return '目前没有安排中的旅程。可以新建一段，我帮你拆成每天的时间线。'
+    const days = nextDays
+    const start = next.startDate > 0 ? new Date(next.startDate).toLocaleDateString('zh-CN') : '日期待定'
+    return `下一趟是「${next.title || next.destination}」，${start} 出发，共 ${tripRangeText(days)}。要不要我按天给你一个本地行程草稿？`
+  }
+
+  if (/城市|足迹|去过|哪里/.test(q)) {
+    if (data.cities.length === 0) return '还没有点亮城市。到过的地方打卡后，我就会记在这里。'
+    return `目前点亮 ${data.stats.cities} 座城市：${data.cities.slice(0, 12).join('、')}${
+      data.cities.length > 12 ? ' 等' : ''
+    }。`
+  }
+
+  if (/照片|相册|图片/.test(q)) {
+    return `相册里共 ${data.stats.photos} 张照片，按旅程自动归类。`
+  }
+
+  if (/推荐|去哪|玩什么|建议/.test(q)) {
+    if (data.cities.length > 0) {
+      return `从你的足迹看，${data.cities.slice(0, 4).join('、')}都比较熟悉了。下次可以换个没去过的城市，或者把其中一座再走深一点。`
+    }
+    return '还没有足迹数据。可以先从近一点的城市开始，2–3 天就能跑完，也更容易排进周末。'
+  }
+
+  if (/几天|多少天|多久/.test(q)) {
+    return `所有旅程合计 ${data.stats.days} 天，平均每段 ${
+      data.stats.trips > 0 ? Math.round(data.stats.days / data.stats.trips) : 0
+    } 天。`
+  }
+
+  const recent = upcoming.slice(-2).reverse()
+  const recentText = recent.length
+    ? `最近的旅程：${recent.map((trip) => trip.title || trip.destination).join('、')}。`
+    : ''
+  return `我在本地看到 ${data.stats.trips} 段旅程、${data.stats.cities} 座城市、${data.stats.photos} 张照片，总花费 ${formatLocalMoney(
+    data.stats.totalCny,
+  )}。${recentText}可以问我：花费、下一趟安排、打包清单或去过哪些城市。`
+}
+

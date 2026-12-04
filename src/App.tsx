@@ -22,6 +22,7 @@ import { Onboarding } from './components/Onboarding'
 import { NewCityDialog } from './components/NewCityDialog'
 import { NavigationSheet } from './components/NavigationSheet'
 import { LocationPrompt } from './components/LocationPrompt'
+import { LocalAIPage } from './pages/LocalAIPage'
 import { AIJobHub, AIPaywall } from './components/AIJobHub'
 import { TripsPage } from './pages/TripsPage'
 import { TripDetailPage } from './pages/TripDetailPage'
@@ -89,6 +90,8 @@ function parseHash(): View {
       return { name: 'expenses' }
     case 'profile':
       return { name: 'profile' }
+    case 'local-ai':
+      return { name: 'localAi' }
     case 'sync':
       return a === 'login' || a === 'register' ? { name: 'sync', mode: a } : { name: 'sync' }
     case 'about':
@@ -134,6 +137,8 @@ function toHash(view: View): string {
       return '#/expenses'
     case 'profile':
       return '#/profile'
+    case 'localAi':
+      return '#/local-ai'
     case 'tripEditor':
       if (view.id) return `#/trip-editor/${view.id}`
       return view.template ? `#/trip-editor/~/${view.template}` : '#/trip-editor'
@@ -205,6 +210,32 @@ interface ToastItem {
   tone: 'ok' | 'warn'
 }
 
+/** 已授权定位时静默取一次坐标，用于把有效启动记录到街道；未授权不打扰 */
+async function silentPosition(): Promise<{ latitude: number; longitude: number } | null> {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) return null
+  try {
+    if (navigator.permissions) {
+      const status = await navigator.permissions.query({ name: 'geolocation' })
+      if (status.state !== 'granted') return null
+    } else {
+      return null
+    }
+  } catch {
+    return null
+  }
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (position) =>
+        resolve({
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+        }),
+      () => resolve(null),
+      { enableHighAccuracy: false, maximumAge: 5 * 60_000, timeout: 5000 },
+    )
+  })
+}
+
 export default function App() {
   const [view, setView] = useState<View>(() => parseHash())
   const [ready, setReady] = useState(false)
@@ -233,7 +264,7 @@ export default function App() {
     ensureReady()
       .then(() => setReady(true))
       .catch(() => setReady(true))
-    void logAppLaunch()
+    void silentPosition().then((point) => logAppLaunch(point ?? undefined))
     // 启动后把未来日程全部重排进系统闹钟，App 关掉也能按时提醒
     void ensureReady().then(() => rescheduleAllPlanReminders())
     const stopCheckin = startAutoCheckin()
@@ -438,6 +469,8 @@ export default function App() {
         return <ExpensesPage />
       case 'profile':
         return <ConsolePage tab="user" showAdmin={devMode} />
+      case 'localAi':
+        return <LocalAIPage />
       case 'tripEditor':
         return <TripEditor id={view.id} template={view.template} />
       case 'momentEditor':

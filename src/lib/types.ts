@@ -214,6 +214,7 @@ export type View =
   | { name: 'recap' }
   | { name: 'expenses' }
   | { name: 'profile' }
+  | { name: 'localAi' }
   | { name: 'tripEditor'; id?: string; template?: TripTemplate }
   | { name: 'momentEditor'; tripId: string; momentId?: string }
   | { name: 'expenseEditor'; tripId: string; expenseId?: string }
