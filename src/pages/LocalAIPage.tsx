@@ -211,7 +211,7 @@ export function LocalAIPage() {
     askIdRef.current += 1
     if (timerRef.current) window.clearTimeout(timerRef.current)
     cancelLocalModel()
-    setBusy(false)
+    addReply('已停止生成。')
   }
 
   const reset = () => {

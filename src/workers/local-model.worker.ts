@@ -59,7 +59,7 @@ async function loadModel(message: LoadMessage) {
   try {
     if (generator && loadedRepo !== message.repo) {
       const old = generator as unknown as { dispose?: () => Promise<void> }
-      await old.dispose?.().catch(() => {})
+      if (old.dispose) await old.dispose().catch(() => {})
       generator = null
       loadedRepo = ''
     }
@@ -170,7 +170,7 @@ scope.onmessage = (event) => {
     const old = generator as unknown as { dispose?: () => Promise<void> } | null
     generator = null
     loadedRepo = ''
-    void old?.dispose?.().catch(() => {})
+    if (old?.dispose) void old.dispose().catch(() => {})
     post({ type: 'disposed', id: message.id })
   }
 }
