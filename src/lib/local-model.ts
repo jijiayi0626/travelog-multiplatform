@@ -67,6 +67,8 @@ export interface ModelPrefs {
 
 const PREFS_KEY = 'travelog.localModelPrefs'
 const DOWNLOADED_KEY = 'travelog.localModelDownloaded'
+const RUNTIME_WASM_URL =
+  'https://travelog.mr-jijiayi.workers.dev/runtime/ort-wasm-simd-threaded.jsep.wasm'
 const DEFAULT_PREFS: ModelPrefs = {
   modelId: 'qwen3-0.6b',
   source: 'modelscope',
@@ -172,9 +174,17 @@ export async function loadLocalModel(
     env.remoteHost = source.host
     env.remotePathTemplate = source.path
     try {
-      const wasm = (env.backends as unknown as { onnx?: { wasm?: { numThreads?: number } } })
-        ?.onnx?.wasm
-      if (wasm) wasm.numThreads = 1
+      const backends = env.backends as unknown as {
+        onnx?: { wasm?: { numThreads?: number; wasmPaths?: unknown } }
+      }
+      if (backends?.onnx) {
+        backends.onnx.wasm = backends.onnx.wasm || {}
+        backends.onnx.wasm.numThreads = 1
+        // 运行时不打进 APK，首次使用本地模型时从旅记 CDN 拉取并缓存
+        backends.onnx.wasm.wasmPaths = {
+          'ort-wasm-simd-threaded.jsep.wasm': RUNTIME_WASM_URL,
+        }
+      }
     } catch {
       /* 不同版本结构不同，忽略 */
     }

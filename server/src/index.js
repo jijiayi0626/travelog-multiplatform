@@ -3338,6 +3338,33 @@ async function handleAppReleases(request, env) {
   )
 }
 
+/** 本地模型推理运行时：/runtime/ort-wasm-simd-threaded.jsep.wasm -> R2 */
+async function handleRuntimeAsset(request, env) {
+  const headers = {
+    'access-control-allow-origin': '*',
+    'access-control-allow-methods': 'GET, HEAD, OPTIONS',
+    'access-control-allow-headers': 'range',
+    'access-control-expose-headers': 'content-length, content-range, accept-ranges, etag',
+  }
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers })
+  const name = new URL(request.url).pathname.replace(/^\/runtime\//, '')
+  if (name !== 'ort-wasm-simd-threaded.jsep.wasm') {
+    return new Response('Not Found', { status: 404, headers })
+  }
+  if (!env.RUNTIME) return new Response('运行时存储未配置', { status: 503, headers })
+  const object = await env.RUNTIME.get(name)
+  if (!object) return new Response('Not Found', { status: 404, headers })
+  const responseHeaders = new Headers(headers)
+  responseHeaders.set('content-type', 'application/wasm')
+  responseHeaders.set('etag', object.httpEtag)
+  responseHeaders.set('cache-control', 'public, max-age=31536000, immutable')
+  responseHeaders.set('accept-ranges', 'bytes')
+  return new Response(request.method === 'HEAD' ? null : object.body, {
+    status: 200,
+    headers: responseHeaders,
+  })
+}
+
 async function handleApi(request, env, url, ctx) {
   const route = `${request.method} ${url.pathname}`
 
@@ -3484,6 +3511,9 @@ async function handleApi(request, env, url, ctx) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url)
+    if (url.pathname.startsWith('/runtime/')) {
+      return await handleRuntimeAsset(request, env)
+    }
     if (url.pathname.startsWith('/api/')) {
       if (request.method === 'OPTIONS') {
         return new Response(null, { status: 204, headers: corsHeaders(env, request) })

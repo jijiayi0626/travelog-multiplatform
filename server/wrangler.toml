@@ -8,7 +8,7 @@ compatibility_date = "2025-01-01"
 directory = "../dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/api/*"]
+run_worker_first = ["/api/*", "/runtime/*"]
 
 [[d1_databases]]
 binding = "DB"
@@ -31,3 +31,8 @@ SITE_NAME = "旅记 Travelog"
 [[r2_buckets]]
 binding = "PHOTOS"
 bucket_name = "travelog-photos"
+
+# 本地模型推理运行时（ONNX Runtime WASM），首次使用时按需下载，不打进 APK
+[[r2_buckets]]
+binding = "RUNTIME"
+bucket_name = "travelog-runtime"

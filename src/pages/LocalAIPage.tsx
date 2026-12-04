@@ -290,6 +290,10 @@ export function LocalAIPage() {
               ))}
             </div>
 
+            <p className="text-caption leading-4 text-ink-3">
+              {tr('首次使用会额外下载约 21 MB 推理运行时，之后缓存在本机。')}
+            </p>
+
             <div className="flex items-center justify-between gap-2">
               <span className="text-caption text-ink-3">{tr('下载源')}</span>
               <div className="flex gap-1">
