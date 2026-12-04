@@ -1070,11 +1070,11 @@ async function requireUser(request, env) {
     await env.DB.prepare(
       `UPDATE user_tokens
        SET last_seen_at = ?,
-           ip = CASE WHEN ip IS NULL OR ip = '' THEN ? ELSE ip END,
-           user_agent = CASE WHEN user_agent IS NULL OR user_agent = '' THEN ? ELSE user_agent END
+           ip = COALESCE(?, ip),
+           user_agent = CASE WHEN ? != '' THEN ? ELSE user_agent END
        WHERE token = ?`,
     )
-      .bind(Date.now(), info.ip, info.userAgent, token)
+      .bind(Date.now(), info.ip || null, info.userAgent, info.userAgent, token)
       .run()
   } else {
     // 兼容升级前签发的旧 token：命中后自动登记为多设备令牌
