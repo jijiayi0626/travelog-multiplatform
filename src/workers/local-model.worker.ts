@@ -40,11 +40,38 @@ const scope = self as unknown as {
 
 type Generator = (prompt: string, options?: Record<string, unknown>) => Promise<unknown>
 
+const RUNTIME_WASM_FILE = 'ort-wasm-simd-threaded.jsep.wasm'
+// 与 package-lock 中 onnxruntime-web 的版本保持一致，确保 wasm 与推理胶水匹配
+const ORT_WASM_VERSION = '1.22.0-dev.20250409-89f8206ba4'
+
 let generator: Generator | null = null
 let loadedRepo = ''
 
 function post(message: OutgoingMessage) {
   scope.postMessage(message)
+}
+
+/**
+ * 依次尝试多个源下载 ORT wasm，并校验 wasm 魔数。
+ * ONNX Runtime 自己取 wasm 时，只要某个源返回空响应（例如被删掉的本地文件、404），
+ * 就会把空 BufferSource 传给 WebAssembly.instantiate 而崩溃，所以这里先自己取并校验。
+ */
+async function loadWasmBinary(urls: string[]): Promise<ArrayBuffer | null> {
+  for (const url of urls) {
+    try {
+      const response = await fetch(url)
+      if (!response.ok) continue
+      const buffer = await response.arrayBuffer()
+      if (buffer.byteLength < 1024) continue
+      const head = new Uint8Array(buffer, 0, 4)
+      if (head[0] === 0x00 && head[1] === 0x61 && head[2] === 0x73 && head[3] === 0x6d) {
+        return buffer
+      }
+    } catch {
+      /* 换下一个源 */
+    }
+  }
+  return null
 }
 
 function cleanOutput(text: string): string {
@@ -75,14 +102,25 @@ async function loadModel(message: LoadMessage) {
     env.remotePathTemplate = message.path
     try {
       const backends = env.backends as unknown as {
-        onnx?: { wasm?: { numThreads?: number; wasmPaths?: unknown } }
+        onnx?: {
+          wasm?: { numThreads?: number; wasmPaths?: unknown; wasmBinary?: ArrayBuffer }
+        }
       }
       if (backends?.onnx) {
         backends.onnx.wasm = backends.onnx.wasm || {}
-        backends.onnx.wasm.numThreads = 1
-        backends.onnx.wasm.wasmPaths = {
-          'ort-wasm-simd-threaded.jsep.wasm': message.runtimeUrl,
-        }
+        const wasm = backends.onnx.wasm
+        wasm.numThreads = 1
+        // ORT 1.22 的 wasmPaths 是 { wasm, mjs }，不是文件名映射
+        wasm.wasmPaths = { wasm: message.runtimeUrl }
+        const binary = await loadWasmBinary([
+          // 国内优先：魔搭镜像的 npm 文件服务，按版本固定
+          `https://registry.npmmirror.com/onnxruntime-web/${ORT_WASM_VERSION}/files/dist/${RUNTIME_WASM_FILE}`,
+          // 自建 R2
+          message.runtimeUrl,
+          // 海外兜底
+          `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_WASM_VERSION}/dist/${RUNTIME_WASM_FILE}`,
+        ])
+        if (binary) wasm.wasmBinary = binary
       }
     } catch {
       /* 不同版本结构不同，忽略 */
