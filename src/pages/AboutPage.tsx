@@ -220,7 +220,7 @@ export function AboutPage() {
         />
         <SettingRow
           icon={<Scan size={17} />}
-          title={tr('离线识别模型')}
+          title={tr('离线模型')}
           value={isOcrModelReady() ? tr('已下载') : tr('未下载')}
           onClick={() => nav.navigate({ name: 'ocrModel' })}
         />

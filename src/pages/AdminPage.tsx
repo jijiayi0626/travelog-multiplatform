@@ -106,6 +106,7 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window === 'undefined' ? true : window.matchMedia('(min-width: 1024px)').matches,
   )
+  const [showDuplicates, setShowDuplicates] = useState(false)
   const [launchStats, setLaunchStats] = useState<LaunchStats | null>(null)
   const [launchDays, setLaunchDays] = useState(30)
   const [launchLoading, setLaunchLoading] = useState(false)
@@ -195,6 +196,14 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
     void loadLaunches(launchDays)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signedIn, tab, launchDays])
+
+  // 侧边栏跟着屏幕宽度走：手机默认折叠，大屏默认展开
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 1024px)')
+    const onChange = () => setSidebarOpen(media.matches)
+    media.addEventListener('change', onChange)
+    return () => media.removeEventListener('change', onChange)
+  }, [])
 
   const refreshDevices = async (userId: string) => {
     setDevicesLoading(true)
@@ -354,11 +363,11 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
         </button>
       </div>
 
-      <div className="mx-auto mt-4 flex w-full max-w-[1120px] flex-col gap-4 pb-6 lg:flex-row lg:items-start lg:gap-5">
+      <div className="mx-auto mt-4 flex w-full max-w-[1120px] items-start gap-3 pb-6 sm:gap-4 lg:gap-5">
         <aside
           className={cn(
-            'w-full shrink-0 lg:sticky lg:top-4',
-            sidebarOpen ? 'lg:w-[196px]' : 'lg:w-[58px]',
+            'sticky top-4 shrink-0',
+            sidebarOpen ? 'w-[164px] lg:w-[196px]' : 'w-[52px]',
           )}
         >
           <div className="rounded-2xl border border-line bg-surface p-1.5">
@@ -366,7 +375,10 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
               type="button"
               aria-label={sidebarOpen ? tr('收起侧边栏') : tr('展开侧边栏')}
               onClick={() => setSidebarOpen((value) => !value)}
-              className="press flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-caption text-ink-3 hover:bg-paper-2 hover:text-ink"
+              className={cn(
+                'press flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-caption text-ink-3 hover:bg-paper-2 hover:text-ink',
+                !sidebarOpen && 'justify-center px-0',
+              )}
             >
               <List size={16} className="shrink-0" />
               {sidebarOpen ? <span className="truncate">{tr('收起侧边栏')}</span> : null}
@@ -393,6 +405,7 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
                   }}
                   className={cn(
                     'press flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-body-sm transition-colors',
+                    !sidebarOpen && 'justify-center px-0',
                     tab === key
                       ? 'bg-accent-soft font-medium text-accent'
                       : 'text-ink-2 hover:bg-paper-2 hover:text-ink',
@@ -723,6 +736,13 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
                 >
                   {enrichBusy ? tr('补全中…') : tr('补全街道')}
                 </button>
+                <button
+                  type="button"
+                  className={cn('chip px-2.5 py-1 text-caption', showDuplicates && 'chip-active')}
+                  onClick={() => setShowDuplicates((value) => !value)}
+                >
+                  {showDuplicates ? tr('隐藏重复') : tr('显示重复')}
+                </button>
               </div>
             </div>
 
@@ -781,9 +801,11 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
                 ) : null}
 
                 <div className="space-y-2">
-                  {launchStats.recent.map((row) => (
-                    <LaunchRecordCard key={row.id} row={row} />
-                  ))}
+                  {launchStats.recent
+                    .filter((row) => showDuplicates || row.valid)
+                    .map((row) => (
+                      <LaunchRecordCard key={row.id} row={row} />
+                    ))}
                   {launchStats.recent.length === 0 ? (
                     <EmptyState
                       icon={<ChartLine size={20} />}
@@ -971,8 +993,6 @@ function LaunchRecordCard({ row }: { row: LaunchRecord }) {
     { key: 'v4', label: 'IPv4', value: ipV4, mono: true },
     { key: 'v6', label: 'IPv6', value: ipV6, mono: true },
   ]
-  const filled = fields.filter((item) => Boolean(item.value)).length
-  const source = row.street ? tr('设备定位') : ipPlace ? tr('IP 归属地') : tr('未定位')
   const title = devicePlace || ipPlace || row.city || row.region || row.country || tr('未知地区')
   const coords = [
     row.latitude != null && row.longitude != null
@@ -991,11 +1011,7 @@ function LaunchRecordCard({ row }: { row: LaunchRecord }) {
         </span>
         <div className="min-w-0 flex-1">
           <p className="truncate text-body-sm font-medium text-ink">{title}</p>
-          <p className="mt-0.5 flex flex-wrap items-center gap-1 text-caption text-ink-3">
-            <span>{source}</span>
-            <span>·</span>
-            <span>{relativeTime(row.createdAt)}</span>
-          </p>
+          <p className="mt-0.5 text-caption text-ink-3">{relativeTime(row.createdAt)}</p>
         </div>
         <span
           className={cn(
@@ -1044,13 +1060,15 @@ function LaunchRecordCard({ row }: { row: LaunchRecord }) {
         </span>
         <span
           className={cn(
-            'shrink-0 rounded-full px-2 py-0.5 tabular-nums',
-            filled === fields.length
+            'shrink-0 rounded-full px-2 py-0.5',
+            row.street
               ? 'bg-accent-soft text-accent'
-              : 'bg-paper-2 text-ink-2',
+              : ipPlace
+                ? 'bg-paper-2 text-ink-2'
+                : 'bg-warn/10 text-warn',
           )}
         >
-          {tr('已记录 {n}/{total}', { n: filled, total: fields.length })}
+          {row.street ? tr('已定位到街道') : ipPlace ? tr('仅 IP 归属地') : tr('未定位')}
         </span>
       </div>
 

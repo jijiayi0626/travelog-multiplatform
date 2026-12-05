@@ -154,7 +154,12 @@ interface PendingRequest {
   resolve: (value: unknown) => void
   reject: (error: Error) => void
   onProgress?: ProgressCallback
+  timer?: ReturnType<typeof setTimeout>
 }
+
+/** 首次下载模型可能很慢；单次回答最多等 2 分钟，超时直接重启 Worker */
+const LOAD_TIMEOUT_MS = 20 * 60_000
+const GENERATE_TIMEOUT_MS = 120_000
 
 let worker: Worker | null = null
 let workerModelId = ''
@@ -170,6 +175,15 @@ function pickOption(modelId: string): LocalModelOption {
 function rejectPending(message: string) {
   for (const item of pending.values()) item.reject(new Error(message))
   pending.clear()
+}
+
+/** Worker 被系统回收或推理卡死时不会有任何回调，这里强制重启，避免请求永远挂起 */
+function restartWorker() {
+  worker?.terminate()
+  worker = null
+  workerModelId = ''
+  loadingPromise = null
+  loadingModelId = ''
 }
 
 function ensureWorker(): Worker {
@@ -192,19 +206,33 @@ function ensureWorker(): Worker {
   worker.onerror = (event) => {
     event.preventDefault()
     rejectPending(event.message || '本地模型运行失败')
-    worker?.terminate()
-    worker = null
-    workerModelId = ''
+    restartWorker()
   }
   return worker
 }
 
-function request<T>(message: Record<string, unknown>, onProgress?: ProgressCallback): Promise<T> {
+function request<T>(
+  message: Record<string, unknown>,
+  onProgress?: ProgressCallback,
+  timeoutMs = GENERATE_TIMEOUT_MS,
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const id = ++requestSeq
+    const timer = setTimeout(() => {
+      if (!pending.has(id)) return
+      pending.delete(id)
+      reject(new Error('本地模型响应超时'))
+      restartWorker()
+    }, timeoutMs)
     pending.set(id, {
-      resolve: resolve as (value: unknown) => void,
-      reject,
+      resolve: (value) => {
+        clearTimeout(timer)
+        resolve(value as T)
+      },
+      reject: (error) => {
+        clearTimeout(timer)
+        reject(error)
+      },
       onProgress,
     })
     ensureWorker().postMessage({ ...message, id })
@@ -232,15 +260,14 @@ export async function loadLocalModel(
       runtimeUrl: RUNTIME_WASM_URL,
     },
     onProgress,
+    LOAD_TIMEOUT_MS,
   )
     .then(() => {
       workerModelId = modelId
       markDownloaded(modelId)
     })
     .catch((error: unknown) => {
-      worker?.terminate()
-      worker = null
-      workerModelId = ''
+      restartWorker()
       throw error
     })
     .finally(() => {
@@ -273,29 +300,29 @@ export async function generateWithLocalModel(input: {
     ...(input.history || []).slice(-4),
     { role: 'user', content: input.question },
   ]
-  const result = await request<{ text: string }>({
-    type: 'generate',
-    prompt: formatChat(messages),
-    options: {
-      max_new_tokens: 320,
-      temperature: 0.6,
-      top_p: 0.9,
-      do_sample: true,
-      repetition_penalty: 1.1,
-      return_full_text: false,
+  const result = await request<{ text: string }>(
+    {
+      type: 'generate',
+      prompt: formatChat(messages),
+      options: {
+        max_new_tokens: 320,
+        temperature: 0.6,
+        top_p: 0.9,
+        do_sample: true,
+        repetition_penalty: 1.1,
+        return_full_text: false,
+      },
     },
-  })
+    undefined,
+    GENERATE_TIMEOUT_MS,
+  )
   return result.text
 }
 
 /** 立即停止生成并释放 Worker；下次使用会从缓存重新加载模型 */
 export function cancelLocalModel(): void {
   rejectPending('已停止生成')
-  worker?.terminate()
-  worker = null
-  workerModelId = ''
-  loadingPromise = null
-  loadingModelId = ''
+  restartWorker()
 }
 
 export async function deleteLocalModel(modelId: string): Promise<void> {

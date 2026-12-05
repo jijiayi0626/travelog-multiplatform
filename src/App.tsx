@@ -13,7 +13,7 @@ import { getLang, setLang as persistLang, translate, translateText, type Lang } 
 import { ensureReady } from './lib/repo'
 import { hasPendingLocalChanges, runSync, scheduleAutoSync } from './lib/sync-engine'
 import { getCloudConfig, logAppLaunch } from './lib/cloud'
-import { getBestFix, isNative } from './lib/native'
+import { getBestFix, isNative, requestLocationPermission } from './lib/native'
 import { startAutoCheckin } from './lib/autocheckin'
 import { rescheduleAllPlanReminders } from './lib/reminder'
 import { AppShell, type RootKey } from './components/AppShell'
@@ -211,27 +211,18 @@ interface ToastItem {
   tone: 'ok' | 'warn'
 }
 
-/** 已授权定位时静默取一次坐标，用于把有效启动记录到街道；未授权不打扰 */
-async function silentPosition(): Promise<{ latitude: number; longitude: number } | null> {
-  // 原生端：WebView 的 navigator.geolocation / Permissions API 在部分机型不可用或恒为 prompt，
-  // 改走系统定位插件；未授权时插件直接返回失败，不会弹权限框。
-  if (isNative()) {
-    const fix = await Promise.race([
-      getBestFix(),
-      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 6000)),
-    ])
-    return fix
-  }
+const LOCATION_ASKED_KEY = 'travelog.locationAsked'
+
+/** WebView 定位：只在权限已授予（或系统查不到权限状态）时尝试，避免每次启动弹框 */
+async function webViewPosition(): Promise<{ latitude: number; longitude: number } | null> {
   if (typeof navigator === 'undefined' || !navigator.geolocation) return null
   try {
     if (navigator.permissions) {
       const status = await navigator.permissions.query({ name: 'geolocation' })
       if (status.state !== 'granted') return null
-    } else {
-      return null
     }
   } catch {
-    return null
+    /* 部分 WebView 不支持 Permissions API：继续尝试一次 */
   }
   return new Promise((resolve) => {
     navigator.geolocation.getCurrentPosition(
@@ -244,6 +235,44 @@ async function silentPosition(): Promise<{ latitude: number; longitude: number }
       { enableHighAccuracy: false, maximumAge: 5 * 60_000, timeout: 5000 },
     )
   })
+}
+
+/** 取一次坐标用于把有效启动记录到街道；未授权不反复打扰 */
+async function silentPosition(): Promise<{ latitude: number; longitude: number } | null> {
+  if (!isNative()) return webViewPosition()
+
+  // 原生端：卓易通等容器里 WebView 的 geolocation / Permissions API 不可用或恒为 prompt，
+  // 优先走系统定位插件；没授权时插件直接返回失败，不会弹权限框。
+  const native = await Promise.race([
+    getBestFix(),
+    new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 6000)),
+  ])
+  if (native) return native
+
+  // 首次启动问一次系统定位权限，用户同意后之后的启动都能带上坐标；拒绝过就不再问
+  let asked = false
+  try {
+    asked = localStorage.getItem(LOCATION_ASKED_KEY) === '1'
+  } catch {
+    /* 隐私模式忽略 */
+  }
+  if (!asked) {
+    try {
+      localStorage.setItem(LOCATION_ASKED_KEY, '1')
+    } catch {
+      /* 忽略 */
+    }
+    if (await requestLocationPermission()) {
+      const granted = await Promise.race([
+        getBestFix(),
+        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 8000)),
+      ])
+      if (granted) return granted
+    }
+  }
+
+  // 系统定位不可用时再退回 WebView 定位
+  return webViewPosition()
 }
 
 export default function App() {

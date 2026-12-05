@@ -13,6 +13,7 @@ import {
 } from '@phosphor-icons/react'
 import { useI18n, useNav, useToast } from '../lib/app-context'
 import { translateText } from '../lib/i18n'
+import { LocalModelPanel } from '../components/LocalModelPanel'
 import {
   OCR_MODEL_SIZE_MB,
   deleteOcrModel,
@@ -328,13 +329,15 @@ export function OcrModelPage() {
         <div>
           <p className="text-caption uppercase tracking-[0.22em] text-ink-3">Offline Model</p>
           <h1 className="mt-1.5 text-heading font-semibold leading-none tracking-tight text-ink sm:text-display">
-            {tr('离线识别')}
+            {tr('离线模型')}
           </h1>
           <p className="mt-2 text-caption leading-5 text-ink-3">
-            {tr('两个模型都只在需要时下载，不打包进安装包。')}
+            {tr('本地 AI、小票识别、离线语音三个模型都在这里下载，都不打包进安装包。')}
           </p>
         </div>
       </header>
+
+      <LocalModelPanel />
 
       <section className="rounded-2xl border border-line bg-surface p-4">
         <div className="flex items-center justify-between gap-3">

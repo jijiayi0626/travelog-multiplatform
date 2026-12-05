@@ -2,9 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Brain,
-  CaretDown,
   Cpu,
-  DownloadSimple,
   PaperPlaneTilt,
   Sparkle,
   Stop,
@@ -17,19 +15,13 @@ import { useLoader } from '../lib/hooks'
 import { localAssistantReply, type LocalAIData } from '../lib/local-ai'
 import {
   LOCAL_MODELS,
-  MODEL_SOURCES,
   cancelLocalModel,
-  deleteLocalModel,
   generateWithLocalModel,
   getModelPrefs,
   isModelDownloaded,
-  loadLocalModel,
-  requestPersistentStorage,
-  setModelPrefs,
   type ModelPrefs,
-  type ModelProgress,
 } from '../lib/local-model'
-import { useI18n, useNav, useToast } from '../lib/app-context'
+import { useI18n, useNav } from '../lib/app-context'
 import { cn } from '../lib/cn'
 
 interface Message {
@@ -52,7 +44,6 @@ let seq = 0
 export function LocalAIPage() {
   const nav = useNav()
   const { tr } = useI18n()
-  const toast = useToast()
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [messages, setMessages] = useState<Message[]>([
@@ -64,10 +55,7 @@ export function LocalAIPage() {
   ])
   const [prefs, setPrefs] = useState<ModelPrefs>(() => getModelPrefs())
   const [ready, setReady] = useState(() => isModelDownloaded(getModelPrefs().modelId))
-  const [modelOpen, setModelOpen] = useState(false)
-  const [modelBusy, setModelBusy] = useState(false)
-  const [modelError, setModelError] = useState('')
-  const [progress, setProgress] = useState<ModelProgress | null>(null)
+  const [thinking, setThinking] = useState(0)
   const timerRef = useRef<number | null>(null)
   const cancelledRef = useRef(false)
   const askIdRef = useRef(0)
@@ -100,9 +88,24 @@ export function LocalAIPage() {
     cities: [],
   })
 
+  // 模型在「离线模型」页下载/删除，回到本页时重新读取一次状态
   useEffect(() => {
-    setReady(isModelDownloaded(prefs.modelId))
-  }, [prefs.modelId])
+    const refresh = () => {
+      const next = getModelPrefs()
+      setPrefs(next)
+      setReady(isModelDownloaded(next.modelId))
+    }
+    refresh()
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refresh()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', onVisible)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', onVisible)
+    }
+  }, [])
 
   // 离开页面时终止 Worker，避免推理在后台继续占用资源
   useEffect(() => {
@@ -111,52 +114,23 @@ export function LocalAIPage() {
     }
   }, [])
 
+  // 等待回答时每秒跳一次，让用户看到模型确实在跑
+  useEffect(() => {
+    if (!busy) {
+      setThinking(0)
+      return
+    }
+    const started = Date.now()
+    const timer = window.setInterval(
+      () => setThinking(Math.floor((Date.now() - started) / 1000)),
+      1000,
+    )
+    return () => window.clearInterval(timer)
+  }, [busy])
+
   const systemPrompt = `你是旅记的离线旅行助手，用简体中文回答，简洁、直接。只根据下面用户数据回答，不要编造没有的行程或花费。\n用户数据：${JSON.stringify(
     data,
   )}`
-
-  const savePrefs = (patch: Partial<ModelPrefs>) => {
-    const next = setModelPrefs(patch)
-    setPrefs(next)
-    return next
-  }
-
-  const downloadModel = async () => {
-    if (modelBusy) return
-    setModelBusy(true)
-    setModelError('')
-    setProgress({ file: '', percent: 0, loaded: 0, total: 0 })
-    try {
-      await requestPersistentStorage()
-      await loadLocalModel(prefs.modelId, setProgress)
-      setReady(true)
-      savePrefs({ useModel: true })
-      setModelOpen(false)
-      toast('本地小模型已就绪，断网也能回答')
-    } catch (error) {
-      setModelError(
-        error instanceof Error
-          ? error.message
-          : '下载失败，请检查网络或切换下载源后重试',
-      )
-    } finally {
-      setModelBusy(false)
-      setProgress(null)
-    }
-  }
-
-  const removeModel = async () => {
-    if (modelBusy) return
-    setModelBusy(true)
-    try {
-      await deleteLocalModel(prefs.modelId)
-      setReady(false)
-      savePrefs({ useModel: false })
-      toast('已删除本地模型缓存')
-    } finally {
-      setModelBusy(false)
-    }
-  }
 
   const addReply = (text: string, localModel = false) => {
     setMessages((list) => [
@@ -191,10 +165,11 @@ export function LocalAIPage() {
           const clean = reply.trim()
           addReply(clean || localAssistantReply(text, data), Boolean(clean))
         })
-        .catch(() => {
+        .catch((error: unknown) => {
           if (cancelledRef.current || askId !== askIdRef.current) return
+          const reason = error instanceof Error ? error.message : '未知错误'
           addReply(
-            `${localAssistantReply(text, data)}\n\n（小模型暂时不可用，已用本地规则回答）`,
+            `${localAssistantReply(text, data)}\n\n（小模型暂时不可用：${reason}，已用本地规则回答）`,
           )
         })
       return
@@ -268,168 +243,21 @@ export function LocalAIPage() {
         </button>
       </div>
 
-      <section className="mt-3 rounded-2xl border border-line bg-surface">
+      <section className="mt-3 flex items-center gap-2 rounded-2xl border border-line bg-surface px-3 py-2.5">
+        <Cpu size={15} className="shrink-0 text-accent" />
+        <span className="min-w-0 flex-1 truncate text-body-sm text-ink">
+          {tr('本地小模型')}
+          <span className="ml-1 text-caption text-ink-3">
+            {ready ? `${selectedModel.label} · ${tr('已下载')}` : `${selectedModel.label} · ${tr('未下载')}`}
+          </span>
+        </span>
         <button
           type="button"
-          onClick={() => setModelOpen((value) => !value)}
-          className="flex w-full items-center gap-2 px-3 py-2.5 text-left"
+          onClick={() => nav.navigate({ name: 'ocrModel' })}
+          className="press shrink-0 rounded-full border border-line px-2.5 py-1 text-caption text-ink-2 hover:text-ink"
         >
-          <Cpu size={15} className="shrink-0 text-accent" />
-          <span className="min-w-0 flex-1 truncate text-body-sm font-medium text-ink">
-            {tr('本地小模型')}
-            <span className="ml-1 text-caption font-normal text-ink-3">
-              {ready
-                ? `${selectedModel.label} · 已下载`
-                : `${selectedModel.label} · ${selectedModel.size}`}
-            </span>
-          </span>
-          <CaretDown
-            size={14}
-            className={cn('shrink-0 text-ink-3 transition-transform', modelOpen && 'rotate-180')}
-          />
+          {tr('管理模型')}
         </button>
-
-        {modelOpen ? (
-          <div className="space-y-2.5 border-t border-line px-3 py-3">
-            <div className="grid gap-1.5 sm:grid-cols-2">
-              {LOCAL_MODELS.map((model) => (
-                <button
-                  key={model.id}
-                  type="button"
-                  disabled={modelBusy}
-                  onClick={() => {
-                    savePrefs({ modelId: model.id })
-                    setReady(isModelDownloaded(model.id))
-                    setModelError('')
-                  }}
-                  className={cn(
-                    'rounded-xl border px-2.5 py-2 text-left transition-colors',
-                    prefs.modelId === model.id
-                      ? 'border-accent bg-accent/10'
-                      : 'border-line bg-paper/50',
-                  )}
-                >
-                  <span className="flex items-center justify-between gap-2">
-                    <span className="text-body-sm font-medium text-ink">{model.label}</span>
-                    <span className="text-caption text-ink-3">{model.size}</span>
-                  </span>
-                  <span className="mt-0.5 block text-caption leading-4 text-ink-3">
-                    {model.note}
-                  </span>
-                </button>
-              ))}
-            </div>
-
-            <p className="text-caption leading-4 text-ink-3">
-              {tr('首次使用会额外下载约 21 MB 推理运行时，之后缓存在本机。')}
-            </p>
-
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-caption text-ink-3">{tr('下载源')}</span>
-              <div className="flex gap-1">
-                {MODEL_SOURCES.map((source) => (
-                  <button
-                    key={source.id}
-                    type="button"
-                    onClick={() => savePrefs({ source: source.id })}
-                    className={cn(
-                      'press rounded-full border px-2.5 py-1 text-caption',
-                      prefs.source === source.id
-                        ? 'border-accent bg-accent/10 text-accent'
-                        : 'border-line text-ink-2',
-                    )}
-                    title={source.note}
-                  >
-                    {tr(source.label)}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {ready ? (
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <p className="text-body-sm text-ink">{tr('使用小模型回答')}</p>
-                  <p className="text-caption leading-4 text-ink-3">
-                    {tr('开启后优先用设备上的模型；关闭则用轻量规则。')}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => savePrefs({ useModel: !prefs.useModel })}
-                  aria-pressed={prefs.useModel}
-                  className={cn(
-                    'press relative h-6 w-11 shrink-0 rounded-full transition-colors',
-                    prefs.useModel ? 'bg-accent' : 'bg-paper-2',
-                  )}
-                >
-                  <span
-                    className={cn(
-                      'absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all',
-                      prefs.useModel ? 'left-[22px]' : 'left-0.5',
-                    )}
-                  />
-                </button>
-              </div>
-            ) : null}
-
-            {progress ? (
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-caption text-ink-3">
-                  <span className="truncate">{progress.file || tr('准备下载…')}</span>
-                  <span className="tabular-nums">
-                    {progress.total > 0
-                      ? `${Math.round(progress.loaded / 1048576)} / ${Math.round(progress.total / 1048576)} MB · `
-                      : ''}
-                    {Math.round(progress.percent)}%
-                  </span>
-                </div>
-                <div className="h-1.5 overflow-hidden rounded-full bg-paper-2">
-                  <div
-                    className="h-full rounded-full bg-accent transition-all"
-                    style={{ width: `${Math.max(2, progress.percent)}%` }}
-                  />
-                </div>
-              </div>
-            ) : null}
-
-            {modelError ? (
-              <p className="rounded-lg bg-danger/10 px-2.5 py-2 text-caption leading-4 text-danger">
-                {modelError}
-              </p>
-            ) : null}
-
-            <div className="flex gap-1.5">
-              <button
-                type="button"
-                className="btn-primary h-9 flex-1 text-note"
-                disabled={modelBusy}
-                onClick={() => void downloadModel()}
-              >
-                <DownloadSimple size={16} />
-                {modelBusy
-                  ? tr('下载中…')
-                  : ready
-                    ? tr('重新加载模型')
-                    : tr('下载并加载')}
-              </button>
-              {ready ? (
-                <button
-                  type="button"
-                  className="btn-ghost h-9 shrink-0 px-3 text-caption"
-                  disabled={modelBusy}
-                  onClick={() => void removeModel()}
-                >
-                  {tr('删除')}
-                </button>
-              ) : null}
-            </div>
-
-            <p className="text-caption leading-4 text-ink-3">
-              {tr('模型只下载一次并缓存到设备；下载量较大，建议在 Wi-Fi 下进行。')}
-            </p>
-          </div>
-        ) : null}
       </section>
 
       <div className="mt-3 flex-1 space-y-3 overflow-y-auto pb-2">
@@ -458,14 +286,21 @@ export function LocalAIPage() {
         ))}
         {busy ? (
           <div className="flex justify-start">
-            <div className="flex items-center gap-1.5 rounded-2xl rounded-bl-md border border-line bg-surface px-3.5 py-3">
-              {[0, 1, 2].map((index) => (
-                <span
-                  key={index}
-                  className="local-ai-dot h-1.5 w-1.5 rounded-full bg-ink-3"
-                  style={{ animationDelay: `${index * 0.15}s` }}
-                />
-              ))}
+            <div className="flex items-center gap-2 rounded-2xl rounded-bl-md border border-line bg-surface px-3.5 py-3">
+              <span className="flex items-center gap-1.5">
+                {[0, 1, 2].map((index) => (
+                  <span
+                    key={index}
+                    className="local-ai-dot h-1.5 w-1.5 rounded-full bg-ink-3"
+                    style={{ animationDelay: `${index * 0.15}s` }}
+                  />
+                ))}
+              </span>
+              <span className="tabular-nums text-caption text-ink-3">
+                {prefs.useModel && ready
+                  ? tr('小模型生成中… {n}s', { n: thinking })
+                  : tr('思考中…')}
+              </span>
             </div>
           </div>
         ) : null}
