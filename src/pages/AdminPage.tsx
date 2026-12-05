@@ -13,6 +13,7 @@ import {
   Images,
   List,
   MagnifyingGlass,
+  MapPinLine,
   PencilSimple,
   Plus,
   SignOut,
@@ -56,6 +57,7 @@ import {
   type AdminPhotoPage,
   type AdminSettings,
   type AdminUser,
+  type LaunchRecord,
   type LaunchStats,
 } from '../lib/cloud'
 import { copyText, formatDateCn, relativeTime } from '../lib/utils'
@@ -709,7 +711,10 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
                       .then(async (result) => {
                         await loadLaunches(launchDays)
                         setLaunchNotice(
-                          tr('已补全 {n} 条启动记录的地区', { n: result.updated }),
+                          tr('已检查 {checked} 条，补全 {n} 条地区', {
+                            checked: result.checked,
+                            n: result.updated,
+                          }),
                         )
                       })
                       .catch(handleError)
@@ -725,7 +730,17 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
               <>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   <div className="card p-3">
-                    <StatTile label={tr('有效启动')} value={String(launchStats.totals.valid)} />
+                    <StatTile
+                      label={tr('有效启动')}
+                      value={String(launchStats.totals.valid)}
+                      sub={tr('占全部记录 {p}%', {
+                        p: Math.round(
+                          (launchStats.totals.valid /
+                            Math.max(1, launchStats.totals.total)) *
+                            100,
+                        ),
+                      })}
+                    />
                   </div>
                   <div className="card p-3">
                     <StatTile label={tr('全部记录')} value={String(launchStats.totals.total)} />
@@ -767,61 +782,7 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
 
                 <div className="space-y-2">
                   {launchStats.recent.map((row) => (
-                    <article key={row.id} className="card space-y-1 p-3">
-                      <div className="flex items-center gap-2">
-                        <span className="min-w-0 flex-1 truncate text-body-sm font-medium text-ink">
-                          {row.street || row.ipStreet || row.city || row.region || row.country || tr('未知地区')}
-                          {row.street && (row.city || row.region) ? (
-                            <span className="ml-1 text-caption font-normal text-ink-3">
-                              {row.city || row.region}
-                            </span>
-                          ) : null}
-                        </span>
-                        <span
-                          className={cn(
-                            'shrink-0 rounded-full px-1.5 py-0.5 text-caption',
-                            row.valid
-                              ? 'bg-accent-soft text-accent'
-                              : 'bg-paper-2 text-ink-3',
-                          )}
-                        >
-                          {row.valid ? tr('有效') : tr('去重')}
-                        </span>
-                        <span className="shrink-0 text-caption text-ink-3">
-                          {relativeTime(row.createdAt)}
-                        </span>
-                      </div>
-                      <p className="text-caption text-ink-2">
-                        {tr('定位街道：')}
-                        {row.street || row.areaLabel || tr('未获取（未授权定位）')}
-                      </p>
-                      <p className="text-caption text-ink-2">
-                        {tr('IP 归属地：')}
-                        {row.ipStreet || row.ipAreaLabel || tr('未解析')}
-                      </p>
-                      <p className="break-all font-mono text-caption text-ink-2">
-                        IPv4：{row.ipV4 || (row.ip && !row.ip.includes(':') ? row.ip : '—')} · IPv6：
-                        {row.ipV6 || (row.ip && row.ip.includes(':') ? row.ip : '—')}
-                      </p>
-                      <p className="font-mono text-caption text-ink-3">
-                        {row.platform || '—'}
-                        {row.appVersion ? ` · v${row.appVersion}` : ''}
-                      </p>
-                      <p className="tabular-nums text-caption text-ink-3">
-                        {tr('定位坐标：')}
-                        {row.latitude != null && row.longitude != null
-                          ? `${row.latitude.toFixed(5)}, ${row.longitude.toFixed(5)}`
-                          : '—'}
-                        {' · '}
-                        {tr('IP 坐标：')}
-                        {row.ipLatitude != null && row.ipLongitude != null
-                          ? `${row.ipLatitude.toFixed(5)}, ${row.ipLongitude.toFixed(5)}`
-                          : '—'}
-                      </p>
-                      <p className="truncate text-caption text-ink-3">
-                        {row.userId ? tr('已登录') : tr('未登录')} · {row.userAgent || tr('无设备信息')}
-                      </p>
-                    </article>
+                    <LaunchRecordCard key={row.id} row={row} />
                   ))}
                   {launchStats.recent.length === 0 ? (
                     <EmptyState
@@ -995,6 +956,109 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
         }}
       />
     </div>
+  )
+}
+
+function LaunchRecordCard({ row }: { row: LaunchRecord }) {
+  const { tr } = useI18n()
+  const devicePlace = row.street || row.areaLabel
+  const ipPlace = row.ipStreet || row.ipAreaLabel
+  const ipV4 = row.ipV4 || (row.ip && !row.ip.includes(':') ? row.ip : '')
+  const ipV6 = row.ipV6 || (row.ip && row.ip.includes(':') ? row.ip : '')
+  const fields = [
+    { key: 'device', label: tr('定位街道'), value: devicePlace, mono: false },
+    { key: 'ip', label: tr('IP 归属地'), value: ipPlace, mono: false },
+    { key: 'v4', label: 'IPv4', value: ipV4, mono: true },
+    { key: 'v6', label: 'IPv6', value: ipV6, mono: true },
+  ]
+  const filled = fields.filter((item) => Boolean(item.value)).length
+  const source = row.street ? tr('设备定位') : ipPlace ? tr('IP 归属地') : tr('未定位')
+  const title = devicePlace || ipPlace || row.city || row.region || row.country || tr('未知地区')
+  const coords = [
+    row.latitude != null && row.longitude != null
+      ? `${tr('定位')} ${row.latitude.toFixed(5)}, ${row.longitude.toFixed(5)}`
+      : '',
+    row.ipLatitude != null && row.ipLongitude != null
+      ? `${tr('IP')} ${row.ipLatitude.toFixed(5)}, ${row.ipLongitude.toFixed(5)}`
+      : '',
+  ].filter(Boolean)
+
+  return (
+    <article className="card space-y-2 p-3">
+      <div className="flex items-start gap-2">
+        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
+          <MapPinLine size={15} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-body-sm font-medium text-ink">{title}</p>
+          <p className="mt-0.5 flex flex-wrap items-center gap-1 text-caption text-ink-3">
+            <span>{source}</span>
+            <span>·</span>
+            <span>{relativeTime(row.createdAt)}</span>
+          </p>
+        </div>
+        <span
+          className={cn(
+            'shrink-0 rounded-full px-2 py-0.5 text-caption',
+            row.valid ? 'bg-accent-soft text-accent' : 'bg-paper-2 text-ink-3',
+          )}
+        >
+          {row.valid ? tr('有效') : tr('去重')}
+        </span>
+      </div>
+
+      <div className="grid gap-1.5 sm:grid-cols-2">
+        {fields.map((item) => (
+          <div
+            key={item.key}
+            className={cn(
+              'rounded-xl border px-2.5 py-1.5',
+              item.value ? 'border-line bg-paper-2/40' : 'border-dashed border-line',
+            )}
+          >
+            <p className="flex items-center justify-between gap-1 text-caption text-ink-3">
+              <span>{item.label}</span>
+              <span className={item.value ? 'text-accent' : 'text-ink-3'}>
+                {item.value ? '✓' : '—'}
+              </span>
+            </p>
+            <p
+              className={cn(
+                'mt-0.5 truncate text-caption',
+                item.value ? 'text-ink-2' : 'text-ink-3',
+                item.mono && 'font-mono',
+              )}
+            >
+              {item.value || tr('未获取')}
+            </p>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-ink-3">
+        <span className="min-w-0 truncate">
+          {row.platform || '—'}
+          {row.appVersion ? ` · v${row.appVersion}` : ''}
+          {' · '}
+          {row.userId ? tr('已登录') : tr('未登录')}
+        </span>
+        <span
+          className={cn(
+            'shrink-0 rounded-full px-2 py-0.5 tabular-nums',
+            filled === fields.length
+              ? 'bg-accent-soft text-accent'
+              : 'bg-paper-2 text-ink-2',
+          )}
+        >
+          {tr('已记录 {n}/{total}', { n: filled, total: fields.length })}
+        </span>
+      </div>
+
+      {coords.length > 0 ? (
+        <p className="truncate tabular-nums text-caption text-ink-3">{coords.join(' · ')}</p>
+      ) : null}
+      <p className="truncate text-caption text-ink-3">{row.userAgent || tr('无设备信息')}</p>
+    </article>
   )
 }
 

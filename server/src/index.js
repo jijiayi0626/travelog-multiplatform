@@ -455,75 +455,114 @@ async function handleAdminOverview(request, env) {
   )
 }
 
-/** 用 IP 粗略定位（免密钥），拿不到就返回 null，不阻塞启动上报 */
+/** 用 IP 粗略定位（免密钥），多个免费源依次尝试，拿不到就返回 null，不阻塞启动上报 */
 async function ipLocate(ip) {
   if (!ip || /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) return null
-  try {
-    const response = await fetch(`https://ipwho.is/${encodeURIComponent(ip)}`, {
-      signal: AbortSignal.timeout(3000),
-      cf: { cacheTtl: 86400 },
-    })
-    if (!response.ok) return null
-    const data = await response.json()
-    if (!data || data.success === false) return null
-    const lat = Number(data.latitude)
-    const lon = Number(data.longitude)
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null
-    return {
-      lat,
-      lon,
-      city: data.city || '',
-      region: data.region || '',
-      country: data.country || '',
+  const providers = [
+    async () => {
+      const response = await fetch(`https://ipwho.is/${encodeURIComponent(ip)}`, {
+        signal: AbortSignal.timeout(4000),
+        cf: { cacheTtl: 86400 },
+      })
+      if (!response.ok) return null
+      const data = await response.json()
+      if (!data || data.success === false) return null
+      return {
+        lat: Number(data.latitude),
+        lon: Number(data.longitude),
+        city: data.city || '',
+        region: data.region || '',
+        country: data.country || '',
+      }
+    },
+    async () => {
+      const response = await fetch(`https://get.geojs.io/v1/ip/geo/${encodeURIComponent(ip)}.json`, {
+        signal: AbortSignal.timeout(4000),
+        cf: { cacheTtl: 86400 },
+      })
+      if (!response.ok) return null
+      const data = await response.json()
+      return {
+        lat: Number(data.latitude),
+        lon: Number(data.longitude),
+        city: data.city || '',
+        region: data.region || '',
+        country: data.country || '',
+      }
+    },
+    async () => {
+      const response = await fetch(`https://ipapi.co/${encodeURIComponent(ip)}/json/`, {
+        headers: { 'User-Agent': 'Travelog/1.9 (personal travel diary)' },
+        signal: AbortSignal.timeout(4000),
+        cf: { cacheTtl: 86400 },
+      })
+      if (!response.ok) return null
+      const data = await response.json()
+      if (!data || data.error) return null
+      return {
+        lat: Number(data.latitude),
+        lon: Number(data.longitude),
+        city: data.city || '',
+        region: data.region || '',
+        country: data.country_name || '',
+      }
+    },
+  ]
+  for (const provider of providers) {
+    try {
+      const result = await provider()
+      if (result && Number.isFinite(result.lat) && Number.isFinite(result.lon)) return result
+    } catch {
+      /* 换下一个源 */
     }
-  } catch {
-    return null
   }
+  return null
 }
 
 /**
- * 补全启动记录：
- * - 有设备定位坐标：解析到街道，写入定位字段（准确）。
- * - 没有设备坐标：只解析 IP 归属地，写入 ip_* 字段，不冒充设备街道。
+ * 补全启动记录，返回是否真的写入了地区：
+ * - 有设备定位坐标：解析到街道，写入定位字段（准确）；反查失败仍写入坐标并继续走 IP 兜底。
+ * - 没有设备坐标（或街道没解析出来）：解析 IP 归属地，写入 ip_* 字段，不冒充设备街道。
  */
 async function enrichLaunchRecord(env, id, point, info) {
   if (point) {
-    const geo = await photonReverse(point.lat, point.lon)
-    if (!geo) {
-      await env.DB.prepare('UPDATE app_launches SET latitude = ?, longitude = ? WHERE id = ?')
-        .bind(point.lat, point.lon, id)
+    const geo = await reverseGeo(point.lat, point.lon, env.NOMINATIM_BASE)
+    if (geo) {
+      await env.DB.prepare(
+        `UPDATE app_launches
+         SET latitude = ?, longitude = ?,
+             street = COALESCE(NULLIF(?, ''), street),
+             area_label = COALESCE(NULLIF(?, ''), area_label),
+             city = COALESCE(NULLIF(city, ''), ?),
+             region = COALESCE(NULLIF(region, ''), ?),
+             country = COALESCE(NULLIF(country, ''), ?)
+         WHERE id = ?`,
+      )
+        .bind(
+          point.lat,
+          point.lon,
+          geo.street || '',
+          geo.areaLabel || '',
+          geo.city || '',
+          geo.province || '',
+          geo.country || '',
+          id,
+        )
         .run()
         .catch(() => {})
-      return
+      return true
     }
-    await env.DB.prepare(
-      `UPDATE app_launches
-       SET latitude = ?, longitude = ?,
-           street = COALESCE(NULLIF(?, ''), street),
-           area_label = COALESCE(NULLIF(?, ''), area_label),
-           city = COALESCE(NULLIF(city, ''), ?),
-           region = COALESCE(NULLIF(region, ''), ?),
-           country = COALESCE(NULLIF(country, ''), ?)
-       WHERE id = ?`,
-    )
-      .bind(
-        point.lat,
-        point.lon,
-        geo.street || '',
-        geo.areaLabel || '',
-        geo.city || '',
-        geo.province || '',
-        geo.country || '',
-        id,
-      )
+    // 反查失败也先把坐标存下来，避免这条记录完全没有位置信息
+    await env.DB.prepare('UPDATE app_launches SET latitude = ?, longitude = ? WHERE id = ?')
+      .bind(point.lat, point.lon, id)
       .run()
       .catch(() => {})
-    return
   }
 
-  const located = await ipLocate(info.ip || info.ipV4 || info.ipV6)
-  if (!located) return
-  const geo = await photonReverse(located.lat, located.lon)
+  // IPv4 的归属地库最全，优先用它
+  const located = await ipLocate(info.ipV4 || info.ip || info.ipV6)
+  if (!located) return false
+  const geo = await reverseGeo(located.lat, located.lon, env.NOMINATIM_BASE)
   await env.DB.prepare(
     `UPDATE app_launches
      SET ip_latitude = ?, ip_longitude = ?,
@@ -539,13 +578,14 @@ async function enrichLaunchRecord(env, id, point, info) {
       located.lon,
       geo?.street || '',
       geo?.areaLabel || '',
-      located.city || '',
-      located.region || '',
-      located.country || '',
+      located.city || geo?.city || '',
+      located.region || geo?.province || '',
+      located.country || geo?.country || '',
       id,
     )
     .run()
     .catch(() => {})
+  return true
 }
 
 /**
@@ -659,7 +699,7 @@ async function handleAdminLaunchEnrich(request, env) {
   let updated = 0
   for (let index = 0; index < list.length; index += 3) {
     const batch = list.slice(index, index + 3)
-    await Promise.all(
+    const results = await Promise.all(
       batch.map(async (row) => {
         const point =
           row.latitude && row.longitude
@@ -673,10 +713,10 @@ async function handleAdminLaunchEnrich(request, env) {
           region: row.region || '',
           country: row.country || '',
         }
-        await enrichLaunchRecord(env, row.id, point, info)
-        updated += 1
+        return enrichLaunchRecord(env, row.id, point, info)
       }),
     )
+    updated += results.filter(Boolean).length
   }
   return json({ ok: true, checked: list.length, updated }, 200, env, request)
 }
@@ -2881,59 +2921,46 @@ async function photonReverse(lat, lon) {
   }
 }
 
-/**
- * 逆地理编码：把坐标解析到区县 / 街道，供手动打卡与自动打卡使用。
- * 优先使用 Photon（街道级、免密钥），失败再回退 Nominatim。
- */
-async function handleReverseGeo(request, env, url) {
-  const lat = Number(url.searchParams.get('lat'))
-  const lon = Number(url.searchParams.get('lon'))
-  if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) {
-    throw new HttpError(400, '缺少坐标')
-  }
-  await rateLimit(env, bucketKey(request, 'reverse-geo'), 180, 3600, '定位解析太频繁，请稍后再试')
-
-  const photon = await photonReverse(lat, lon)
-  if (photon?.found) return json(photon, 200, env, request)
-
-  const params = new URLSearchParams({
-    lat: String(lat),
-    lon: String(lon),
-    format: 'jsonv2',
-    addressdetails: '1',
-    zoom: '18',
-    'accept-language': 'zh',
-  })
-  const response = await fetch(
-    `${env.NOMINATIM_BASE || 'https://nominatim.openstreetmap.org'}/reverse?${params.toString()}`,
-    {
-      headers: { 'User-Agent': 'Travelog/1.8 (personal travel diary)' },
-      cf: { cacheTtl: 86400 },
-    },
-  )
-  if (!response.ok) throw new HttpError(502, '定位解析暂时不可用')
-
-  const data = await response.json()
-  const address = data.address || {}
-  const normalized = normalizeOsmAddress(address, data.display_name || '')
-  const { city, district, street, province, country, countryCode } = normalized
-  const name =
-    data.name ||
-    address.tourism ||
-    address.amenity ||
-    address.shop ||
-    address.building ||
-    normalized.neighbourhood ||
-    address.suburb ||
-    street ||
-    district ||
-    city ||
-    ''
-  const parts = [province, city, district, street]
-    .map((value) => String(value || '').trim())
-    .filter((value, index, list) => value && list.indexOf(value) === index)
-  return json(
-    {
+/** Nominatim（OpenStreetMap）逆地理：Photon 不可用或没结果时的兜底 */
+async function nominatimReverse(lat, lon, base) {
+  try {
+    const params = new URLSearchParams({
+      lat: String(lat),
+      lon: String(lon),
+      format: 'jsonv2',
+      addressdetails: '1',
+      zoom: '18',
+      'accept-language': 'zh',
+    })
+    const response = await fetch(
+      `${base || 'https://nominatim.openstreetmap.org'}/reverse?${params.toString()}`,
+      {
+        headers: { 'User-Agent': 'Travelog/1.9 (personal travel diary)' },
+        signal: AbortSignal.timeout(6000),
+        cf: { cacheTtl: 86400 },
+      },
+    )
+    if (!response.ok) return null
+    const data = await response.json()
+    const address = data.address || {}
+    const normalized = normalizeOsmAddress(address, data.display_name || '')
+    const { city, district, street, province, country, countryCode } = normalized
+    const name =
+      data.name ||
+      address.tourism ||
+      address.amenity ||
+      address.shop ||
+      address.building ||
+      normalized.neighbourhood ||
+      address.suburb ||
+      street ||
+      district ||
+      city ||
+      ''
+    const parts = [province, city, district, street]
+      .map((value) => String(value || '').trim())
+      .filter((value, index, list) => value && list.indexOf(value) === index)
+    return {
       found: Boolean(name || district || city),
       name,
       displayName: data.display_name || '',
@@ -2946,11 +2973,35 @@ async function handleReverseGeo(request, env, url) {
       areaLabel: parts.join(' · '),
       latitude: Number(data.lat) || lat,
       longitude: Number(data.lon) || lon,
-    },
-    200,
-    env,
-    request,
-  )
+      source: 'nominatim',
+    }
+  } catch {
+    return null
+  }
+}
+
+/** 逆地理编码：Photon 优先（街道级），失败再回退 Nominatim */
+async function reverseGeo(lat, lon, base) {
+  const photon = await photonReverse(lat, lon)
+  if (photon?.found) return photon
+  return await nominatimReverse(lat, lon, base)
+}
+
+/**
+ * 逆地理编码：把坐标解析到区县 / 街道，供手动打卡与自动打卡使用。
+ * 优先使用 Photon（街道级、免密钥），失败再回退 Nominatim。
+ */
+async function handleReverseGeo(request, env, url) {
+  const lat = Number(url.searchParams.get('lat'))
+  const lon = Number(url.searchParams.get('lon'))
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) {
+    throw new HttpError(400, '缺少坐标')
+  }
+  await rateLimit(env, bucketKey(request, 'reverse-geo'), 180, 3600, '定位解析太频繁，请稍后再试')
+
+  const result = await reverseGeo(lat, lon, env.NOMINATIM_BASE)
+  if (!result) throw new HttpError(502, '定位解析暂时不可用')
+  return json(result, 200, env, request)
 }
 
 /* ---------------- 照片（R2） ---------------- */

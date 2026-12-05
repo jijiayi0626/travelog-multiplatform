@@ -13,6 +13,7 @@ import { getLang, setLang as persistLang, translate, translateText, type Lang } 
 import { ensureReady } from './lib/repo'
 import { hasPendingLocalChanges, runSync, scheduleAutoSync } from './lib/sync-engine'
 import { getCloudConfig, logAppLaunch } from './lib/cloud'
+import { getBestFix, isNative } from './lib/native'
 import { startAutoCheckin } from './lib/autocheckin'
 import { rescheduleAllPlanReminders } from './lib/reminder'
 import { AppShell, type RootKey } from './components/AppShell'
@@ -212,6 +213,15 @@ interface ToastItem {
 
 /** 已授权定位时静默取一次坐标，用于把有效启动记录到街道；未授权不打扰 */
 async function silentPosition(): Promise<{ latitude: number; longitude: number } | null> {
+  // 原生端：WebView 的 navigator.geolocation / Permissions API 在部分机型不可用或恒为 prompt，
+  // 改走系统定位插件；未授权时插件直接返回失败，不会弹权限框。
+  if (isNative()) {
+    const fix = await Promise.race([
+      getBestFix(),
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 6000)),
+    ])
+    return fix
+  }
   if (typeof navigator === 'undefined' || !navigator.geolocation) return null
   try {
     if (navigator.permissions) {
