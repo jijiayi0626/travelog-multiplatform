@@ -1083,43 +1083,61 @@ function LaunchRecordCard({ row }: { row: LaunchRecord }) {
 function GeoTestCard({ onError }: { onError: (error: unknown) => void }) {
   const { tr } = useI18n()
   const [busy, setBusy] = useState(false)
+  const [input, setInput] = useState('')
   const [result, setResult] = useState<{
     label: string
     street: string
     name: string
     coords: string
+    source: string
   } | null>(null)
 
+  const runWith = (lat: number, lon: number, source: string) => {
+    setBusy(true)
+    void (async () => {
+      try {
+        const geo = await reverseGeocode(lat, lon)
+        setResult({
+          label:
+            geo.areaLabel ||
+            [geo.province, geo.city, geo.district, geo.street].filter(Boolean).join(' · '),
+          street: geo.street || '',
+          name: geo.name || '',
+          coords: `${lat.toFixed(5)}, ${lon.toFixed(5)}`,
+          source,
+        })
+      } catch (error) {
+        onError(error)
+      } finally {
+        setBusy(false)
+      }
+    })()
+  }
+
+  /** 输入优先：能解析出经纬度就直接反查，否则才用设备定位 */
   const run = () => {
     if (busy) return
+    const matched = input.match(/(-?\d+(?:\.\d+)?)\s*[,，\s]\s*(-?\d+(?:\.\d+)?)/)
+    if (matched) {
+      const lat = Number(matched[1])
+      const lon = Number(matched[2])
+      if (Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+        runWith(lat, lon, tr('输入坐标'))
+        return
+      }
+    }
     if (!navigator.geolocation) {
-      onError(new Error(tr('当前浏览器不支持定位')))
+      onError(new Error(tr('当前浏览器不支持定位，可直接输入坐标')))
       return
     }
     setBusy(true)
     navigator.geolocation.getCurrentPosition(
       (position) => {
-        void (async () => {
-          try {
-            const geo = await reverseGeocode(position.coords.latitude, position.coords.longitude)
-            setResult({
-              label:
-                geo.areaLabel ||
-                [geo.province, geo.city, geo.district, geo.street].filter(Boolean).join(' · '),
-              street: geo.street || '',
-              name: geo.name || '',
-              coords: `${position.coords.latitude.toFixed(5)}, ${position.coords.longitude.toFixed(5)}`,
-            })
-          } catch (error) {
-            onError(error)
-          } finally {
-            setBusy(false)
-          }
-        })()
+        runWith(position.coords.latitude, position.coords.longitude, tr('设备定位'))
       },
       () => {
         setBusy(false)
-        onError(new Error(tr('定位失败：请允许浏览器定位并打开系统定位')))
+        onError(new Error(tr('定位失败：请允许定位，或直接输入坐标')))
       },
       { enableHighAccuracy: true, timeout: 12000 },
     )
@@ -1127,24 +1145,41 @@ function GeoTestCard({ onError }: { onError: (error: unknown) => void }) {
 
   return (
     <div className="rounded-2xl border border-line bg-surface p-3">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <p className="text-body-sm text-ink">{tr('定位测试（到街道）')}</p>
           <p className="mt-0.5 text-caption leading-4 text-ink-3">
-            {tr('用当前浏览器坐标反查省市区与街道，确认定位精度。')}
+            {tr('优先用输入的经纬度反查；留空则用设备定位。都会解析到街道。')}
           </p>
         </div>
-        <button type="button" className="chip shrink-0 px-2.5 py-1 text-caption" onClick={run} disabled={busy}>
-          {busy ? tr('定位中…') : tr('测试定位')}
+        <button
+          type="button"
+          className="chip shrink-0 px-2.5 py-1 text-caption"
+          onClick={run}
+          disabled={busy}
+        >
+          {busy ? tr('解析中…') : tr('测试')}
         </button>
       </div>
+
+      <input
+        value={input}
+        onChange={(event) => setInput(event.target.value)}
+        placeholder={tr('可选：纬度, 经度（如 31.23042, 121.47370）')}
+        className="mt-2 w-full rounded-lg border border-line bg-paper px-2.5 py-2 text-note text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
+      />
+
       {result ? (
-        <div className="mt-2 rounded-xl bg-paper-2/60 px-3 py-2 text-caption leading-5 text-ink-2">
-          <p>{result.label || tr('没有解析到行政区')}</p>
-          <p className="text-ink-3">
-            {result.street ? tr('街道：{name}', { name: result.street }) : tr('街道：未解析到')}
-            {result.name ? ` · ${result.name}` : ''}
-          </p>
+        <div className="mt-2 space-y-1 rounded-xl bg-paper-2/60 px-3 py-2 text-caption text-ink-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="rounded-full bg-accent-soft px-2 py-0.5 text-caption text-accent">
+              {result.street ? tr('已到街道') : tr('未到街道')}
+            </span>
+            <span className="tabular-nums text-ink-3">{result.source}</span>
+          </div>
+          <p className="leading-5 text-ink">{result.street || tr('街道：未解析到')}</p>
+          <p className="leading-5 text-ink-3">{result.label || tr('没有解析到行政区')}</p>
+          {result.name ? <p className="leading-5 text-ink-3">{result.name}</p> : null}
           <p className="tabular-nums text-ink-3">{result.coords}</p>
         </div>
       ) : null}

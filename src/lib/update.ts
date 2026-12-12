@@ -1,9 +1,16 @@
 import { Browser } from '@capacitor/browser'
 import { getAppReleases, getLatestAppRelease, type AppRelease } from './cloud'
 import { isNative } from './native'
-import { DIRECT_SOURCE, MIRROR_PREFIXES, proxiedUrl, rankMirrors, type MirrorSource } from './mirror-pool'
+import {
+  DIRECT_SOURCE,
+  MIRROR_PREFIXES,
+  PREFERRED_PREFIXES,
+  proxiedUrl,
+  rankMirrors,
+  type MirrorSource,
+} from './mirror-pool'
 
-export type UpdateMode = 'auto' | 'github' | 'custom'
+export type UpdateMode = 'auto' | 'mirror1' | 'mirror2' | 'github' | 'custom'
 export type UpdateChannel = 'stable' | 'beta'
 
 export const UPDATE_MODE_KEY = 'travelog.updateMode'
@@ -11,18 +18,20 @@ export const UPDATE_CUSTOM_KEY = 'travelog.updateCustomBase'
 export const UPDATE_SKIPPED_KEY = 'travelog.updateSkippedVersion'
 export const UPDATE_CHANNEL_KEY = 'travelog.updateChannel'
 
-/** 内置加速前缀池（74 条），测速后自动选最快 */
+/** 加速前缀池：原来的节点一 / 节点二保留在最前，其余 73 条参与自动测速 */
 export const APK_MIRRORS = MIRROR_PREFIXES
+const NODE_ONE = PREFERRED_PREFIXES[0]
+const NODE_TWO = PREFERRED_PREFIXES[1]
 
 export const UPDATE_MODES: Array<{ key: UpdateMode; label: string }> = [
   { key: 'auto', label: '自动（测速选最快）' },
+  { key: 'mirror1', label: '节点一' },
+  { key: 'mirror2', label: '节点二' },
   { key: 'github', label: 'GitHub 直连' },
-  { key: 'custom', label: '自定义 / 指定线路' },
+  { key: 'custom', label: '自定义' },
 ]
 
 export function normalizeMode(value: string | null): UpdateMode {
-  // 旧版本存的是 mirror1 / mirror2，统一升级为自动测速
-  if (value === 'mirror1' || value === 'mirror2') return 'auto'
   return UPDATE_MODES.some((item) => item.key === value) ? (value as UpdateMode) : 'auto'
 }
 
@@ -182,6 +191,8 @@ export async function chooseDownloadBase(
   customBase: string,
 ): Promise<DownloadBase> {
   if (mode === 'auto') return pickFastestBase(apkUrl)
+  if (mode === 'mirror1') return { base: NODE_ONE, label: '节点一', ms: -1 }
+  if (mode === 'mirror2') return { base: NODE_TWO, label: '节点二', ms: -1 }
   if (mode === 'github') {
     return { base: DIRECT_SOURCE.prefix, label: DIRECT_SOURCE.label, ms: -1 }
   }

@@ -81,12 +81,18 @@ const RAW_PREFIXES = [
   'https://ghproxy.vip/',
 ]
 
-/** 前缀池（去重、统一以 / 结尾） */
+/** 原来的两个固定节点，保留在列表最前面（也参与测速） */
+export const PREFERRED_PREFIXES = [
+  'https://v6.gh-proxy.org/',
+  'https://cdn.gh-proxy.com/',
+]
+
+/** 前缀池（去重、统一以 / 结尾；原有两个节点排最前） */
 export const MIRROR_PREFIXES: string[] = Array.from(
   new Set(
-    RAW_PREFIXES.map((prefix) => (prefix.endsWith('/') ? prefix : `${prefix}/`)).filter(
-      (prefix) => prefix.startsWith('https://'),
-    ),
+    [...PREFERRED_PREFIXES, ...RAW_PREFIXES]
+      .map((prefix) => (prefix.endsWith('/') ? prefix : `${prefix}/`))
+      .filter((prefix) => prefix.startsWith('https://')),
   ),
 )
 
@@ -124,8 +130,8 @@ const PROBE_TIMEOUT = 2200
 const RANK_TTL = 10 * 60_000
 const rankCache = new Map<string, { at: number; list: MirrorSource[] }>()
 
-/** 只等到响应头就中断，既跨域又能判断线路是否真的可用 */
-function probe(prefix: string, url: string, timeout: number): Promise<number> {
+/** 探测一次：只等到响应头就中断，返回毫秒（失败为 Infinity） */
+function probeOnce(prefix: string, url: string, timeout: number): Promise<number> {
   const controller = new AbortController()
   const timer = window.setTimeout(() => controller.abort(), timeout)
   const started = performance.now()
@@ -143,6 +149,40 @@ function probe(prefix: string, url: string, timeout: number): Promise<number> {
     .finally(() => window.clearTimeout(timer))
 }
 
+/**
+ * 打两次取较小值，减少一次抖动造成的误判。
+ * 注意：跨域拿不到响应体，这里测的是「响应延迟」而不是下载带宽。
+ */
+async function probe(prefix: string, url: string, timeout: number): Promise<number> {
+  const [first, second] = await Promise.all([
+    probeOnce(prefix, url, timeout),
+    probeOnce(prefix, url, timeout),
+  ])
+  return Math.min(first, second)
+}
+
+/** 并发上限：手机 WebView 上一次发 150 个请求会明显卡顿 */
+const PROBE_CONCURRENCY = 12
+
+async function mapLimit<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let cursor = 0
+  const runners = new Array(Math.min(limit, items.length)).fill(0).map(async () => {
+    for (;;) {
+      const index = cursor
+      cursor += 1
+      if (index >= items.length) return
+      results[index] = await worker(items[index])
+    }
+  })
+  await Promise.all(runners)
+  return results
+}
+
 /** 并行测速全部线路（含直连），按响应时间升序返回 */
 export async function rankMirrors(
   url: string,
@@ -153,17 +193,15 @@ export async function rankMirrors(
   if (cached && Date.now() - cached.at < RANK_TTL) return cached.list
 
   const prefixes = ['', ...MIRROR_PREFIXES]
-  const results = await Promise.all(
-    prefixes.map(async (prefix) => {
-      const ms = await probe(prefix, url, timeout)
-      return {
-        prefix,
-        label: prefix ? prefixHost(prefix) : DIRECT_SOURCE.label,
-        host: prefix ? prefixHost(prefix) : DIRECT_SOURCE.host,
-        ms,
-      }
-    }),
-  )
+  const results = await mapLimit(prefixes, PROBE_CONCURRENCY, async (prefix) => {
+    const ms = await probe(prefix, url, timeout)
+    return {
+      prefix,
+      label: prefix ? prefixHost(prefix) : DIRECT_SOURCE.label,
+      host: prefix ? prefixHost(prefix) : DIRECT_SOURCE.host,
+      ms,
+    }
+  })
   results.sort((a, b) => a.ms - b.ms)
   rankCache.set(url, { at: Date.now(), list: results })
   return results

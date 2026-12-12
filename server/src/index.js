@@ -2980,11 +2980,13 @@ async function nominatimReverse(lat, lon, base) {
   }
 }
 
-/** 逆地理编码：Photon 优先（街道级），失败再回退 Nominatim */
+/** 逆地理编码：优先返回能解析到街道的结果（Photon → Nominatim） */
 async function reverseGeo(lat, lon, base) {
   const photon = await photonReverse(lat, lon)
-  if (photon?.found) return photon
-  return await nominatimReverse(lat, lon, base)
+  if (photon?.street) return photon
+  const nominatim = await nominatimReverse(lat, lon, base)
+  if (nominatim?.street) return nominatim
+  return photon || nominatim
 }
 
 /**
