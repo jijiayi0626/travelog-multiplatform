@@ -1,8 +1,9 @@
 import { Browser } from '@capacitor/browser'
 import { getAppReleases, getLatestAppRelease, type AppRelease } from './cloud'
 import { isNative } from './native'
+import { DIRECT_SOURCE, MIRROR_PREFIXES, proxiedUrl, rankMirrors, type MirrorSource } from './mirror-pool'
 
-export type UpdateMode = 'auto' | 'mirror1' | 'mirror2' | 'github' | 'custom'
+export type UpdateMode = 'auto' | 'github' | 'custom'
 export type UpdateChannel = 'stable' | 'beta'
 
 export const UPDATE_MODE_KEY = 'travelog.updateMode'
@@ -10,22 +11,18 @@ export const UPDATE_CUSTOM_KEY = 'travelog.updateCustomBase'
 export const UPDATE_SKIPPED_KEY = 'travelog.updateSkippedVersion'
 export const UPDATE_CHANNEL_KEY = 'travelog.updateChannel'
 
-/** 国内下载加速：两个优选 CDN 节点 + GitHub 直连 */
-export const APK_MIRRORS = [
-  { key: 'mirror1', label: '节点一', base: 'https://v6.gh-proxy.org/', host: 'v6.gh-proxy.org' },
-  { key: 'mirror2', label: '节点二', base: 'https://cdn.gh-proxy.com/', host: 'cdn.gh-proxy.com' },
-  { key: 'github', label: 'GitHub 直连', base: '', host: 'github.com' },
-] as const
+/** 内置加速前缀池（74 条），测速后自动选最快 */
+export const APK_MIRRORS = MIRROR_PREFIXES
 
 export const UPDATE_MODES: Array<{ key: UpdateMode; label: string }> = [
-  { key: 'auto', label: '自动' },
-  { key: 'mirror1', label: '节点一' },
-  { key: 'mirror2', label: '节点二' },
+  { key: 'auto', label: '自动（测速选最快）' },
   { key: 'github', label: 'GitHub 直连' },
-  { key: 'custom', label: '自定义' },
+  { key: 'custom', label: '自定义 / 指定线路' },
 ]
 
 export function normalizeMode(value: string | null): UpdateMode {
+  // 旧版本存的是 mirror1 / mirror2，统一升级为自动测速
+  if (value === 'mirror1' || value === 'mirror2') return 'auto'
   return UPDATE_MODES.some((item) => item.key === value) ? (value as UpdateMode) : 'auto'
 }
 
@@ -93,8 +90,7 @@ export function isNewerRelease(
 }
 
 export function mirrorUrl(base: string, url: string): string {
-  if (!base) return url
-  return `${base.replace(/\/+$/, '')}/${url}`
+  return proxiedUrl(base, url)
 }
 
 export function formatSize(size: number): string {
@@ -151,30 +147,6 @@ export interface DownloadBase {
   ms: number
 }
 
-const PROBE_TIMEOUT = 2500
-
-/** GET 只等到响应头就立即中断，既跨域又能识别真正可下载的线路 */
-function probe(base: string, url: string): Promise<number> {
-  const target = mirrorUrl(base, url)
-  const controller = new AbortController()
-  const timer = window.setTimeout(() => controller.abort(), PROBE_TIMEOUT)
-  const started = performance.now()
-  return fetch(target, {
-    mode: 'no-cors',
-    cache: 'no-store',
-    signal: controller.signal,
-  })
-    .then(() => {
-      const elapsed = performance.now() - started
-      controller.abort()
-      return elapsed
-    })
-    .catch(() => Number.POSITIVE_INFINITY)
-    .finally(() => window.clearTimeout(timer))
-}
-
-let fastestCache: { url: string; picked: DownloadBase; at: number } | null = null
-
 export interface MirrorSpeed {
   base: string
   label: string
@@ -183,32 +155,25 @@ export interface MirrorSpeed {
   ms: number
 }
 
-/** 同时探测所有线路，返回各自响应时间，供下载页展示与手动选择 */
-export async function measureBases(apkUrl: string): Promise<MirrorSpeed[]> {
-  if (!apkUrl) return APK_MIRRORS.map((mirror) => ({ ...mirror, ms: Number.POSITIVE_INFINITY }))
-  return Promise.all(
-    APK_MIRRORS.map(async (mirror) => ({
-      base: mirror.base,
-      label: mirror.label,
-      host: mirror.host,
-      ms: await probe(mirror.base, apkUrl),
-    })),
-  )
+function toSpeed(item: MirrorSource): MirrorSpeed {
+  return { base: item.prefix, label: item.label, host: item.host, ms: item.ms }
 }
 
-/** 自动模式：同时探测三条线路，选响应最快的 */
+/** 同时探测全部线路（含 GitHub 直连），按响应时间返回，供下载页展示与手动选择 */
+export async function measureBases(apkUrl: string): Promise<MirrorSpeed[]> {
+  if (!apkUrl) return [toSpeed(DIRECT_SOURCE)]
+  return (await rankMirrors(apkUrl)).map(toSpeed)
+}
+
+/** 自动模式：测速后选响应最快的一条（直连也在候选里） */
 export async function pickFastestBase(apkUrl: string): Promise<DownloadBase> {
-  if (!apkUrl) return { base: APK_MIRRORS[0].base, label: APK_MIRRORS[0].label, ms: -1 }
-  if (fastestCache && fastestCache.url === apkUrl && Date.now() - fastestCache.at < 10 * 60_000) {
-    return fastestCache.picked
+  if (!apkUrl) return { base: DIRECT_SOURCE.prefix, label: DIRECT_SOURCE.label, ms: -1 }
+  const results = await rankMirrors(apkUrl)
+  const picked = results.find((item) => Number.isFinite(item.ms))
+  if (!picked) {
+    return { base: DIRECT_SOURCE.prefix, label: DIRECT_SOURCE.label, ms: -1 }
   }
-  const results = await measureBases(apkUrl)
-  const reachable = results.filter((item) => Number.isFinite(item.ms))
-  const picked =
-    reachable.sort((a, b) => a.ms - b.ms)[0] ??
-    ({ base: APK_MIRRORS[0].base, label: APK_MIRRORS[0].label, ms: -1 } as DownloadBase)
-  fastestCache = { url: apkUrl, picked, at: Date.now() }
-  return picked
+  return { base: picked.prefix, label: picked.label, ms: picked.ms }
 }
 
 export async function chooseDownloadBase(
@@ -217,16 +182,14 @@ export async function chooseDownloadBase(
   customBase: string,
 ): Promise<DownloadBase> {
   if (mode === 'auto') return pickFastestBase(apkUrl)
-  if (mode === 'mirror2') {
-    return { base: APK_MIRRORS[1].base, label: APK_MIRRORS[1].label, ms: -1 }
-  }
   if (mode === 'github') {
-    return { base: APK_MIRRORS[2].base, label: APK_MIRRORS[2].label, ms: -1 }
+    return { base: DIRECT_SOURCE.prefix, label: DIRECT_SOURCE.label, ms: -1 }
   }
   if (mode === 'custom') {
-    return { base: customBase.trim(), label: '自定义', ms: -1 }
+    const base = customBase.trim()
+    return { base, label: base ? base.replace(/\/+$/, '') : DIRECT_SOURCE.label, ms: -1 }
   }
-  return { base: APK_MIRRORS[0].base, label: APK_MIRRORS[0].label, ms: -1 }
+  return { base: DIRECT_SOURCE.prefix, label: DIRECT_SOURCE.label, ms: -1 }
 }
 
 /* ---------------- 打开链接 ---------------- */

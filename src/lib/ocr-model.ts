@@ -1,5 +1,6 @@
 import { createWorker, type Worker } from 'tesseract.js'
 import { engineLoadError, tesseractCoreUrl, tesseractWorkerUrl } from './engine-url'
+import { mirrorPrefixesFor, proxiedUrl } from './mirror-pool'
 
 /**
  * 离线小票识别：网页端引擎（worker + wasm）位于 public/tesseract，
@@ -12,13 +13,27 @@ const MODEL_LANG = 'chi_sim'
 /** 中文模型解压前约 1.7MB，用于页面提示 */
 export const OCR_MODEL_SIZE_MB = 1.7
 
-/** 依次尝试：jsDelivr → GitHub raw → 加速节点一 → 加速节点二 */
+/** 模型在仓库里的原始地址；直连失败时用加速前缀拼在前面 */
+const OCR_RAW_BASE =
+  'https://raw.githubusercontent.com/jijiayi0626/travelog-multiplatform/main/models'
+
+/** 同步可用的基础镜像（jsDelivr 与 GitHub raw） */
 export const OCR_MODEL_MIRRORS = [
   'https://cdn.jsdelivr.net/gh/jijiayi0626/travelog-multiplatform@main/models',
-  'https://raw.githubusercontent.com/jijiayi0626/travelog-multiplatform/main/models',
-  'https://v6.gh-proxy.org/https://raw.githubusercontent.com/jijiayi0626/travelog-multiplatform/main/models',
-  'https://cdn.gh-proxy.com/https://raw.githubusercontent.com/jijiayi0626/travelog-multiplatform/main/models',
+  OCR_RAW_BASE,
 ] as const
+
+/** 依次尝试：jsDelivr → GitHub raw → 实测最快的若干加速线路 */
+async function ocrBaseCandidates(): Promise<string[]> {
+  const bases: string[] = [...OCR_MODEL_MIRRORS]
+  try {
+    const prefixes = await mirrorPrefixesFor(OCR_RAW_BASE, 4)
+    for (const prefix of prefixes) bases.push(proxiedUrl(prefix, OCR_RAW_BASE))
+  } catch {
+    /* 测速失败时只用基础镜像 */
+  }
+  return bases
+}
 
 let lastError = ''
 
@@ -106,7 +121,7 @@ export async function downloadOcrModel(
   onProgress?: (progress: number) => void,
 ): Promise<boolean> {
   lastError = ''
-  for (const mirror of OCR_MODEL_MIRRORS) {
+  for (const mirror of await ocrBaseCandidates()) {
     try {
       const worker = await createOcrWorker(mirror, onProgress)
       await worker.terminate()

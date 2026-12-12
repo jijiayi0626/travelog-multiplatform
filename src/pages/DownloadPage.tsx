@@ -89,15 +89,34 @@ export function DownloadPage() {
     writeCustomBase(value)
   }
 
-  const previewBase =
-    mode === 'mirror2'
-      ? APK_MIRRORS[1].base
-      : mode === 'github'
-        ? ''
-        : mode === 'custom'
-          ? customBase.trim()
-          : APK_MIRRORS[0].base
+  const previewBase = mode === 'custom' ? customBase.trim() : ''
   const previewUrl = apk ? mirrorUrl(previewBase, apk.url) : ''
+
+  const nodeSummary =
+    mode === 'auto'
+      ? tr('自动从 {n} 条加速线路中测速选最快', { n: APK_MIRRORS.length })
+      : mode === 'github'
+        ? 'github.com'
+        : customBase.trim() || 'github.com'
+
+  const runSpeedTest = async () => {
+    if (!apk || speedBusy) return
+    setSpeedBusy(true)
+    try {
+      const results = await measureBases(apk.url)
+      setSpeeds(results.slice(0, 5))
+    } finally {
+      setSpeedBusy(false)
+    }
+  }
+
+  const useFastest = () => {
+    const best = speeds[0]
+    if (!best || !Number.isFinite(best.ms)) return
+    changeCustomBase(best.base)
+    chooseMode(best.base ? 'custom' : 'github')
+    toast(tr('已选择最快线路 {label}', { label: tr(best.label) }))
+  }
 
   const download = async () => {
     if (!apk || busy) return
@@ -133,35 +152,6 @@ export function DownloadPage() {
     } catch {
       toast(tr('复制失败，请长按链接手动复制'))
     }
-  }
-
-  const nodeSummary = APK_MIRRORS.map((item) => `${item.label} ${item.host}`).join(' · ')
-
-  const runSpeedTest = async () => {
-    if (!apk || speedBusy) return
-    setSpeedBusy(true)
-    try {
-      const results = await measureBases(apk.url)
-      setSpeeds(
-        [...results].sort((a, b) => {
-          const left = Number.isFinite(a.ms) ? a.ms : Number.MAX_SAFE_INTEGER
-          const right = Number.isFinite(b.ms) ? b.ms : Number.MAX_SAFE_INTEGER
-          return left - right
-        }),
-      )
-    } finally {
-      setSpeedBusy(false)
-    }
-  }
-
-  const useFastest = () => {
-    const best = speeds[0]
-    if (!best || !Number.isFinite(best.ms)) return
-    const index = APK_MIRRORS.findIndex((item) => item.base === best.base)
-    if (index === 3 || best.base === '') chooseMode('github')
-    else if (index === 1) chooseMode('mirror2')
-    else chooseMode('mirror1')
-    toast(tr('已选择最快线路 {label}', { label: tr(best.label) }))
   }
 
   return (
@@ -279,7 +269,7 @@ export function DownloadPage() {
       <section className="rounded-2xl border border-line bg-surface p-4">
         <p className="text-body font-medium text-ink">{tr('下载线路')}</p>
         <p className="mt-0.5 text-caption leading-5 text-ink-3">
-          {tr('自动模式会同时测速三条线路，选响应最快的一条下载。')}
+          {tr('自动模式会同时测速全部加速线路，选响应最快的一条下载。')}
         </p>
         <div className="mt-2.5 flex flex-wrap gap-1.5">
           {UPDATE_MODES.map((item) => (
@@ -328,10 +318,21 @@ export function DownloadPage() {
 
         {speeds.length > 0 ? (
           <div className="mt-2 space-y-1.5 rounded-xl border border-line bg-paper/60 p-2.5">
+            <p className="text-caption text-ink-3">{tr('仅显示最快的 5 条，点击即可改用该线路')}</p>
             {speeds.map((item, index) => {
               const reachable = Number.isFinite(item.ms)
               return (
-                <div key={item.host} className="flex items-center gap-2 text-caption">
+                <button
+                  key={item.host}
+                  type="button"
+                  disabled={!reachable}
+                  onClick={() => {
+                    changeCustomBase(item.base)
+                    chooseMode(item.base ? 'custom' : 'github')
+                    toast(tr('已选择线路 {label}', { label: tr(item.label) }))
+                  }}
+                  className="press flex w-full items-center gap-2 text-left text-caption disabled:opacity-50"
+                >
                   <span
                     className={cn(
                       'flex h-5 w-5 shrink-0 items-center justify-center rounded-full',
@@ -346,7 +347,7 @@ export function DownloadPage() {
                   <span className="shrink-0 tabular-nums text-ink-3">
                     {reachable ? `${Math.round(item.ms)} ms` : tr('不可用')}
                   </span>
-                </div>
+                </button>
               )
             })}
             <button

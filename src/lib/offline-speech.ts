@@ -1,5 +1,7 @@
 import { engineLoadError, voskEngineUrl } from './engine-url'
 
+import { mirrorPrefixesFor, proxiedUrl } from './mirror-pool'
+
 /**
  * 离线语音：Vosk 引擎（网页端用 public/vosk，Android 首次使用时从 CDN 下载）+
  * 中文模型 vosk-cn.tar.gz（约 40MB），由用户按需下载后放入 Cache Storage。
@@ -12,13 +14,27 @@ const SCRIPT_ID = 'travelog-vosk-engine'
 /** 中文模型约 40MB，用于页面提示 */
 export const VOSK_MODEL_SIZE_MB = 40
 
-/** 依次尝试：jsDelivr → GitHub raw → 加速节点一 → 加速节点二 */
+/** 模型在仓库里的原始地址；直连失败时用加速前缀拼在前面 */
+const VOSK_RAW_BASE =
+  'https://raw.githubusercontent.com/jijiayi0626/travelog-multiplatform/main/models'
+
+/** 同步可用的基础镜像（jsDelivr 与 GitHub raw） */
 export const VOSK_MODEL_MIRRORS = [
   'https://cdn.jsdelivr.net/gh/jijiayi0626/travelog-multiplatform@main/models',
-  'https://raw.githubusercontent.com/jijiayi0626/travelog-multiplatform/main/models',
-  'https://v6.gh-proxy.org/https://raw.githubusercontent.com/jijiayi0626/travelog-multiplatform/main/models',
-  'https://cdn.gh-proxy.com/https://raw.githubusercontent.com/jijiayi0626/travelog-multiplatform/main/models',
+  VOSK_RAW_BASE,
 ] as const
+
+/** 依次尝试：jsDelivr → GitHub raw → 实测最快的若干加速线路 */
+async function voskBaseCandidates(): Promise<string[]> {
+  const bases: string[] = [...VOSK_MODEL_MIRRORS]
+  try {
+    const prefixes = await mirrorPrefixesFor(VOSK_RAW_BASE, 4)
+    for (const prefix of prefixes) bases.push(proxiedUrl(prefix, VOSK_RAW_BASE))
+  } catch {
+    /* 测速失败时只用基础镜像 */
+  }
+  return bases
+}
 
 const PART_BYTES = 9_000_000
 const PART_COUNT = 5
@@ -421,6 +437,7 @@ export async function downloadVoskModel(
 ): Promise<boolean> {
   lastError = ''
   onProgress?.(0)
+  const bases = await voskBaseCandidates()
   const received = new Array<number>(PART_COUNT).fill(0)
   const parts: Array<Blob | null> = new Array<Blob | null>(PART_COUNT).fill(null)
   const active = new Set<AbortController>()
@@ -438,7 +455,7 @@ export async function downloadVoskModel(
 
   const fetchPart = async (index: number): Promise<Blob> => {
     let reason = ''
-    for (const mirror of VOSK_MODEL_MIRRORS) {
+    for (const mirror of bases) {
       if (failure) throw failure
       const controller = new AbortController()
       active.add(controller)
