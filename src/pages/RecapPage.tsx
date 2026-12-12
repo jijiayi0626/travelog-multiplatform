@@ -243,8 +243,8 @@ export function RecapPage() {
 
       <header className="flex items-end justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-caption uppercase tracking-[0.22em] text-ink-3">Year in review</p>
-          <h1 className="mt-1.5 text-heading font-semibold leading-none tracking-tight text-ink">
+          <p className="page-kicker">Year in review</p>
+          <h1 className="page-title mt-1.5">
             {activeYear} {t('recap.title')}
           </h1>
         </div>

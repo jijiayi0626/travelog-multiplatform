@@ -51,8 +51,8 @@ export function EmptyState({
   action?: ReactNode
 }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-3 px-6 py-16 text-center">
-      <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-line bg-surface text-ink-2">
+    <div className="flex flex-col items-center justify-center gap-3 rounded-[1.25rem] border border-dashed border-line bg-surface/60 px-6 py-14 text-center">
+      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-soft text-accent">
         {icon}
       </div>
       <div className="space-y-1">
@@ -143,9 +143,7 @@ export function StatTile({
   return (
     <div className="min-w-0">
       <p className="text-caption font-medium tracking-wide text-ink-3">{label}</p>
-      <p className="mt-1 truncate text-heading-sm font-semibold tabular-nums tracking-tight text-ink">
-        {value}
-      </p>
+      <p className="metric-value mt-1 truncate">{value}</p>
       {sub ? <p className="text-caption text-ink-3">{sub}</p> : null}
     </div>
   )
@@ -293,11 +291,15 @@ export function Sheet({
       />
       <div
         className={cn(
-          'fade-in relative flex max-h-[93dvh] w-full flex-col overflow-hidden rounded-t-[1.7rem] bg-paper sm:rounded-[1.7rem]',
+          'fade-in relative flex max-h-[93dvh] w-full flex-col overflow-hidden rounded-t-[1.7rem] bg-surface sm:rounded-[1.7rem]',
           wide ? 'sm:max-w-[820px]' : 'sm:max-w-[620px]',
         )}
         style={{ boxShadow: 'var(--shadow-float)' }}
       >
+        <span
+          aria-hidden="true"
+          className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line sm:hidden"
+        />
         <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-5 py-3.5">
           <h2 className="text-title font-semibold tracking-tight text-ink">{title}</h2>
           <button
@@ -311,7 +313,7 @@ export function Sheet({
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
         {footer ? (
-          <footer className="safe-bottom shrink-0 border-t border-line bg-paper px-5 py-3">
+          <footer className="safe-bottom shrink-0 border-t border-line bg-surface px-5 py-3">
             {footer}
           </footer>
         ) : null}

@@ -101,8 +101,8 @@ export function ExpensesPage() {
     <div className="space-y-5">
       <header className="flex items-end justify-between gap-3 pt-4">
         <div className="min-w-0">
-          <p className="text-caption uppercase tracking-[0.22em] text-ink-3">Ledger</p>
-          <h1 className="mt-1.5 text-heading font-semibold leading-none tracking-tight text-ink sm:text-display">
+          <p className="page-kicker">Ledger</p>
+          <h1 className="page-title mt-1.5">
             {t('expenses.title')}
           </h1>
         </div>

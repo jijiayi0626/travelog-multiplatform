@@ -21,15 +21,15 @@
 
   /* 色板对齐 HarmonyOS 端：蓝色主色 + 冷灰底 + 白卡片
      tertiary 由鸿蒙的 #9CA3AF（2.5:1）修正为 #6B7280（4.8:1），其余保持 */
-  --color-paper: #f5f6fa;
-  --color-paper-2: #eef0f4;
+  --color-paper: #f3f5f9;
+  --color-paper-2: #e9edf3;
   --color-surface: #ffffff;
-  --color-ink: #1a1d26;
-  --color-ink-2: #4b5563;
-  /* 对比度：paper 4.83 · surface 5.22 · paper-2 4.57，均 ≥ 4.5:1 */
-  --color-ink-3: #666d78;
-  /* 分割线/描边：比原来的 #e5e7eb 更清晰一点，对齐高德的卡片边界 */
-  --color-line: #dde3ea;
+  --color-ink: #141821;
+  --color-ink-2: #49515f;
+  /* 对比度：paper 4.98 · surface 5.4 · paper-2 4.6，均 ≥ 4.5:1 */
+  --color-ink-3: #656d7a;
+  /* 分割线/描边：纸感分层靠留白，描边只做边界提示 */
+  --color-line: #e2e7ee;
   /* primary 色阶（50–900）：hover / 按下 / 浅底 / 描边都从这里取 */
   --color-primary-50: #eff6ff;
   --color-primary-100: #dbeafe;
@@ -53,8 +53,10 @@
   --on-cover-muted: rgba(255, 255, 255, 0.72);
 
   --radius-xl2: 1.35rem;
-  --shadow-lift: 0 1px 2px rgba(27, 27, 25, 0.04), 0 14px 34px -24px rgba(27, 27, 25, 0.45);
-  --shadow-float: 0 28px 64px -30px rgba(27, 27, 25, 0.38);
+  --shadow-lift: 0 1px 1px rgba(16, 24, 40, 0.03), 0 20px 40px -34px rgba(16, 24, 40, 0.32);
+  --shadow-float: 0 28px 64px -30px rgba(16, 24, 40, 0.28);
+  /* 列表卡片：只留 1px 基础投影，避免整页浮起来 */
+  --shadow-row: 0 1px 2px rgba(16, 24, 40, 0.03);
   /* 底部导航这类贴边浮层：只向下投影，避免和内容糊在一起 */
   --shadow-edge: 0 -8px 24px -24px rgba(27, 27, 25, 0.6);
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
@@ -87,6 +89,7 @@ html[data-theme='dark'] {
   --color-warn: #fbbf24;
   --shadow-lift: 0 1px 2px rgba(0, 0, 0, 0.45), 0 18px 40px -28px rgba(0, 0, 0, 0.85);
   --shadow-float: 0 30px 70px -30px rgba(0, 0, 0, 0.9);
+  --shadow-row: 0 1px 2px rgba(0, 0, 0, 0.35);
   --shadow-edge: 0 -8px 24px -24px rgba(0, 0, 0, 0.8);
 }
 
@@ -136,7 +139,37 @@ html[data-theme='dark'] {
 
 @layer components {
   .card {
-    @apply rounded-[1.35rem] border border-line bg-surface shadow-lift;
+    @apply rounded-[1.25rem] border border-line bg-surface;
+    box-shadow: var(--shadow-lift);
+  }
+
+  /* 列表/表单里的扁平分组：有边界、无投影，同屏可堆叠多张 */
+  .panel {
+    @apply rounded-[1.25rem] border border-line bg-surface;
+    box-shadow: var(--shadow-row);
+  }
+
+  /* 小号分组标题，替代满屏大字标题 */
+  .section-label {
+    @apply text-caption font-medium uppercase tracking-[0.14em] text-ink-3;
+  }
+
+  /* 全局页头：所有一级页面共用，保证标题层级一致 */
+  .page-head {
+    @apply flex flex-wrap items-end justify-between gap-3;
+  }
+
+  .page-title {
+    @apply text-heading font-semibold tracking-[-0.02em] text-ink sm:text-display;
+  }
+
+  .page-kicker {
+    @apply text-caption uppercase tracking-[0.2em] text-ink-3;
+  }
+
+  /* 指标条：数字大、标签小，横向等分 */
+  .metric-value {
+    @apply text-heading-sm font-semibold tabular-nums tracking-tight text-ink;
   }
 
   .press {
@@ -151,15 +184,15 @@ html[data-theme='dark'] {
   }
 
   .input {
-    @apply w-full rounded-xl border border-line bg-surface px-3.5 text-body-lg text-ink placeholder:text-ink-3 focus:border-accent focus:ring-2 focus:ring-accent/15 focus:outline-none;
+    @apply w-full rounded-[0.9rem] border border-line bg-surface px-3.5 text-body-lg text-ink placeholder:text-ink-3 focus:border-accent focus:ring-2 focus:ring-accent/15 focus:outline-none;
     height: 46px;
-    box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+    box-shadow: var(--shadow-row);
     transition: border-color 0.18s, box-shadow 0.18s;
   }
 
   .input-area {
-    @apply w-full rounded-xl border border-line bg-surface px-3.5 py-3 text-body-lg leading-6 text-ink placeholder:text-ink-3 focus:border-accent focus:ring-2 focus:ring-accent/15 focus:outline-none;
-    box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+    @apply w-full rounded-[0.9rem] border border-line bg-surface px-3.5 py-3 text-body-lg leading-6 text-ink placeholder:text-ink-3 focus:border-accent focus:ring-2 focus:ring-accent/15 focus:outline-none;
+    box-shadow: var(--shadow-row);
     resize: none;
     transition: border-color 0.18s, box-shadow 0.18s;
   }
@@ -171,8 +204,8 @@ html[data-theme='dark'] {
   .btn-primary {
     @apply inline-flex items-center justify-center gap-2 rounded-full bg-accent px-5 text-body font-medium text-white;
     height: 44px;
-    transition: transform 0.18s var(--ease-out-expo), opacity 0.18s;
-    box-shadow: 0 10px 24px -16px rgba(15, 118, 110, 0.9);
+    transition: transform 0.18s var(--ease-out-expo), opacity 0.18s, background-color 0.18s;
+    box-shadow: 0 12px 26px -18px rgba(16, 24, 40, 0.7);
   }
 
   .btn-primary:active,
@@ -333,6 +366,57 @@ html[data-theme='dark'] {
 
   .hide-scrollbar {
     scrollbar-width: none;
+  }
+
+  /* 时间线：左侧细轨 + 节点，右侧内容 */
+  .timeline-item {
+    position: relative;
+    padding-left: 26px;
+  }
+
+  .timeline-item::before {
+    content: '';
+    position: absolute;
+    left: 5px;
+    top: 22px;
+    bottom: -14px;
+    width: 1.5px;
+    background: var(--color-line);
+  }
+
+  .timeline-item:last-child::before {
+    display: none;
+  }
+
+  .timeline-dot {
+    position: absolute;
+    left: 0;
+    top: 15px;
+    width: 12px;
+    height: 12px;
+    border-radius: 9999px;
+    border: 2.5px solid var(--color-accent);
+    background: var(--color-surface);
+  }
+
+  .timeline-dot[data-muted='true'] {
+    border-color: var(--color-line);
+  }
+
+  /* 城市排行条 */
+  .rank-track {
+    height: 6px;
+    border-radius: 9999px;
+    background: var(--color-paper-2);
+    overflow: hidden;
+  }
+
+  .rank-fill {
+    height: 100%;
+    border-radius: 9999px;
+    background: var(--color-accent);
+    opacity: 0.85;
+    transform-origin: left center;
   }
 }
 

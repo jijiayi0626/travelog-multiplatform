@@ -328,57 +328,93 @@ export function ChecklistRow({
 export function FootprintRow({
   footprint,
   onDelete,
+  onEdit,
 }: {
   footprint: Footprint
   onDelete?: () => void
+  onEdit?: () => void
 }) {
   const { tr } = useI18n()
   const hasCoord = footprint.latitude !== 0 || footprint.longitude !== 0
+  const date = new Date(footprint.visitedAt)
+  const day = String(date.getDate()).padStart(2, '0')
+  const month = `${date.getMonth() + 1}月`
+
   return (
-    <div className="card flex items-center gap-3 p-3.5">
-      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
-        <MapPin size={19} />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-body font-medium text-ink">{footprint.placeName}</p>
-        <p className="mt-0.5 flex items-center gap-2 text-note text-ink-3">
-          {footprint.city ? <span>{footprint.city}</span> : null}
-          <span>{formatDateCn(footprint.visitedAt)}</span>
-          {hasCoord ? (
-            <span className="hidden tabular-nums sm:inline">
-              {footprint.latitude.toFixed(2)}, {footprint.longitude.toFixed(2)}
-            </span>
-          ) : null}
-        </p>
+    <article className="panel group relative flex items-start gap-3 p-3.5 transition-colors hover:border-accent/40">
+      <div className="flex w-11 shrink-0 flex-col items-center justify-center rounded-xl bg-paper-2 py-1.5">
+        <span className="text-title font-semibold leading-none tabular-nums text-ink">{day}</span>
+        <span className="mt-0.5 text-caption text-ink-3">{month}</span>
       </div>
-      {hasCoord ? (
-        <button
-          type="button"
-          aria-label={tr('查看地点与导航')}
-          onClick={() =>
-            openNavigation({
-              lat: footprint.latitude,
-              lng: footprint.longitude,
-              name: footprint.placeName,
-            })
-          }
-          className="press flex h-9 shrink-0 items-center gap-1 rounded-full bg-accent-soft px-2.5 text-caption font-medium text-accent"
-        >
-          <NavigationArrow size={13} />
-          {tr('地点')}
-        </button>
-      ) : null}
-      {onDelete ? (
-        <button
-          type="button"
-          aria-label={tr('删除足迹')}
-          onClick={onDelete}
-          className="press flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink-3 hover:text-danger"
-        >
-          <Trash size={15} />
-        </button>
-      ) : null}
-    </div>
+
+      <div className="min-w-0 flex-1">
+        <div className="flex items-start justify-between gap-2">
+          <h3 className="min-w-0 truncate text-body-lg font-medium leading-6 text-ink">
+            {footprint.placeName}
+          </h3>
+          <span className="shrink-0 pt-0.5 text-caption tabular-nums text-ink-3">
+            {formatDateCn(footprint.visitedAt)}
+          </span>
+        </div>
+        <p className="mt-0.5 flex items-center gap-1.5 text-note text-ink-3">
+          <MapPin size={12} weight="fill" className="shrink-0 text-accent/70" />
+          <span className="truncate">
+            {footprint.city || tr('未填写城市')}
+            {hasCoord ? (
+              <span className="ml-1.5 hidden tabular-nums sm:inline">
+                {footprint.latitude.toFixed(3)}, {footprint.longitude.toFixed(3)}
+              </span>
+            ) : null}
+          </span>
+        </p>
+        {footprint.note ? (
+          <p className="mt-1.5 line-clamp-2 rounded-lg bg-paper-2/60 px-2.5 py-1.5 text-note leading-5 text-ink-2">
+            {footprint.note}
+          </p>
+        ) : null}
+
+        <div className="mt-2 flex items-center gap-1.5">
+          {hasCoord ? (
+            <button
+              type="button"
+              aria-label={tr('查看地点与导航')}
+              onClick={() =>
+                openNavigation({
+                  lat: footprint.latitude,
+                  lng: footprint.longitude,
+                  name: footprint.placeName,
+                })
+              }
+              className="press inline-flex h-7 items-center gap-1 rounded-full bg-accent-soft px-2.5 text-caption font-medium text-accent"
+            >
+              <NavigationArrow size={12} weight="bold" />
+              {tr('导航')}
+            </button>
+          ) : null}
+          {onEdit ? (
+            <button
+              type="button"
+              aria-label={tr('编辑足迹')}
+              onClick={onEdit}
+              className="press inline-flex h-7 items-center gap-1 rounded-full border border-line px-2.5 text-caption text-ink-3 hover:text-ink"
+            >
+              <PencilSimple size={12} />
+              {tr('编辑')}
+            </button>
+          ) : null}
+          {onDelete ? (
+            <button
+              type="button"
+              aria-label={tr('删除足迹')}
+              onClick={onDelete}
+              className="press ml-auto inline-flex h-7 w-7 items-center justify-center rounded-full text-ink-3 hover:bg-paper-2 hover:text-danger"
+            >
+              <Trash size={13} />
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </article>
   )
 }
 

@@ -128,8 +128,8 @@ export function AlbumPage() {
     <div className="space-y-5">
       <header className="flex items-end justify-between gap-3 pt-4">
         <div className="min-w-0">
-          <p className="text-caption uppercase tracking-[0.22em] text-ink-3">Album</p>
-          <h1 className="mt-1.5 text-heading font-semibold leading-none tracking-tight text-ink sm:text-display">
+          <p className="page-kicker">Album</p>
+          <h1 className="page-title mt-1.5">
             {t('album.title')}
           </h1>
         </div>

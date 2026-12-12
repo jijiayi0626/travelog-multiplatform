@@ -371,8 +371,11 @@ export function AppShell({
         </main>
 
         {!isDesktop && isRoot(view) ? (
-          <nav className="safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/97 backdrop-blur-2xl shadow-edge">
-            <div className="mx-auto grid max-w-[600px] grid-cols-5 px-1 pt-1.5">
+          <nav className="safe-bottom pointer-events-none fixed inset-x-0 bottom-0 z-40 px-3 pb-2">
+            <div
+              className="pointer-events-auto mx-auto flex max-w-[520px] items-center gap-1 rounded-[1.4rem] border border-line bg-surface/95 p-1.5 backdrop-blur-2xl"
+              style={{ boxShadow: 'var(--shadow-float)' }}
+            >
               {TABS.map(({ key, labelKey, Icon }) => {
                 const isActive = active === key
                 return (
@@ -382,19 +385,14 @@ export function AppShell({
                     onClick={() => onRootChange(key)}
                     aria-current={isActive ? 'page' : undefined}
                     className={cn(
-                      'press relative flex flex-col items-center gap-1 rounded-xl py-1.5',
-                      isActive ? 'text-accent' : 'text-ink-3',
+                      'press flex flex-1 flex-col items-center gap-0.5 rounded-[1.1rem] py-1.5 transition-colors',
+                      isActive ? 'bg-accent-soft text-accent' : 'text-ink-3 hover:text-ink',
                     )}
                   >
-                    <Icon size={20} weight={isActive ? 'fill' : 'regular'} />
-                    <span className={cn('text-caption', isActive && 'font-medium')}>{t(labelKey)}</span>
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        'absolute bottom-0 h-1 w-1 rounded-full bg-accent transition-opacity duration-200',
-                        isActive ? 'opacity-100' : 'opacity-0',
-                      )}
-                    />
+                    <Icon size={19} weight={isActive ? 'fill' : 'regular'} />
+                    <span className={cn('text-caption leading-4', isActive && 'font-medium')}>
+                      {t(labelKey)}
+                    </span>
                   </button>
                 )
               })}

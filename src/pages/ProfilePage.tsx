@@ -1606,8 +1606,8 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean }) {
     return (
       <div className="mx-auto w-full max-w-[620px] space-y-4">
         <header className="pt-4">
-          <p className="text-caption uppercase tracking-[0.22em] text-ink-3">Account</p>
-          <h1 className="mt-1.5 text-heading font-semibold leading-none tracking-tight text-ink sm:text-display">
+          <p className="page-kicker">Account</p>
+          <h1 className="page-title mt-1.5">
             {t('profile.title')}
           </h1>
         </header>
@@ -1689,8 +1689,8 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean }) {
     <div className="mx-auto w-full max-w-[820px] space-y-5">
       {!embedded && (
         <header className="pt-4">
-          <p className="text-caption uppercase tracking-[0.22em] text-ink-3">Account</p>
-          <h1 className="mt-1.5 text-heading font-semibold leading-none tracking-tight text-ink sm:text-display">
+          <p className="page-kicker">Account</p>
+          <h1 className="page-title mt-1.5">
             {t('profile.title')}
           </h1>
         </header>

@@ -236,8 +236,8 @@ export function EmergencyPage() {
       </div>
 
       <header>
-        <p className="text-caption uppercase tracking-[0.22em] text-ink-3">Emergency kit</p>
-        <h1 className="mt-1.5 text-heading font-semibold leading-none tracking-tight text-ink">
+        <p className="page-kicker">Emergency kit</p>
+        <h1 className="page-title mt-1.5">
           {tr('离线应急包')}
         </h1>
         <p className="mt-2 flex items-center gap-1.5 text-note text-ink-3">

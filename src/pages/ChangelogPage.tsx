@@ -232,8 +232,8 @@ export function ChangelogPage() {
           <ArrowLeft size={19} />
         </button>
         <div>
-          <p className="text-caption uppercase tracking-[0.22em] text-ink-3">Changelog</p>
-          <h1 className="mt-1.5 text-heading font-semibold leading-none tracking-tight text-ink sm:text-display">
+          <p className="page-kicker">Changelog</p>
+          <h1 className="page-title mt-1.5">
             {tr('更新日志')}
           </h1>
         </div>

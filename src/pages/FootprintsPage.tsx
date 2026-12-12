@@ -1,16 +1,34 @@
 import { useMemo, useRef, useState } from 'react'
-import { ImageSquare, ListBullets, MagnifyingGlass, MapPin, MapTrifold, Plus } from '@phosphor-icons/react'
+import {
+  CalendarDots,
+  ImageSquare,
+  ListBullets,
+  MagnifyingGlass,
+  MapPin,
+  MapTrifold,
+  Plus,
+  X,
+} from '@phosphor-icons/react'
 import type { Footprint } from '../lib/types'
 import { deleteFootprint, listFootprints, saveFootprint } from '../lib/repo'
 import { readFileGps } from '../lib/exif'
 import { useLoader } from '../lib/hooks'
 import { useI18n, useNav, useRefresh, useSearch, useToast } from '../lib/app-context'
 import { summarizeVisits, type ProvinceVisit } from '../lib/province'
+import { monthKey } from '../lib/utils'
 import { cn } from '../lib/cn'
 import { FootprintRow } from '../components/cards'
 import { ChinaMap } from '../components/ChinaMap'
-import { ConfirmDialog, EmptyState, IconButton, Sheet, SkeletonList } from '../components/ui'
+import { ConfirmDialog, EmptyState, IconButton, SegmentedTabs, Sheet, SkeletonList } from '../components/ui'
 import { EmptyArt } from '../components/EmptyArt'
+
+type Mode = 'map' | 'timeline'
+
+function monthTitle(key: string): string {
+  const [year, month] = key.split('-')
+  const currentYear = String(new Date().getFullYear())
+  return year === currentYear ? `${Number(month)} 月` : `${year} 年 ${Number(month)} 月`
+}
 
 export function FootprintsPage() {
   const nav = useNav()
@@ -19,6 +37,13 @@ export function FootprintsPage() {
   const { bump } = useRefresh()
   const { t, tr } = useI18n()
   const photoInputRef = useRef<HTMLInputElement>(null)
+
+  const { data: footprints, loading } = useLoader(() => listFootprints(), [] as Footprint[], 'footprints')
+  const [pendingDelete, setPendingDelete] = useState<Footprint | null>(null)
+  const [mode, setMode] = useState<Mode>('map')
+  const [selected, setSelected] = useState<ProvinceVisit | null>(null)
+  const [query, setQuery] = useState('')
+  const [cityFilter, setCityFilter] = useState('')
 
   // 批量读取照片 EXIF 里的 GPS，直接生成足迹
   const importFromPhotos = async (files: FileList) => {
@@ -47,26 +72,14 @@ export function FootprintsPage() {
       toast(error instanceof Error ? error.message : '导入失败')
     }
   }
-  const { data: footprints, loading } = useLoader(() => listFootprints(), [] as Footprint[], 'footprints')
-  const [pendingDelete, setPendingDelete] = useState<Footprint | null>(null)
-  const [mode, setMode] = useState<'china' | 'list'>('china')
-  const [selected, setSelected] = useState<ProvinceVisit | null>(null)
 
   const visits = useMemo(() => summarizeVisits(footprints), [footprints])
   const visitedProvinceCount = visits.visited.size
 
-  // 同一地点去过多次时折叠成一条，点开再看全部，避免列表被重复记录填满
-  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
-  const grouped = useMemo(() => {
-    const map = new Map<string, Footprint[]>()
-    for (const item of footprints) {
-      const key = `${item.placeName.trim().toLowerCase()}::${item.city.trim()}`
-      const list = map.get(key)
-      if (list) list.push(item)
-      else map.set(key, [item])
-    }
-    return [...map.entries()].map(([key, list]) => ({ key, list }))
-  }, [footprints])
+  const sorted = useMemo(
+    () => [...footprints].sort((a, b) => b.visitedAt - a.visitedAt),
+    [footprints],
+  )
 
   const cityStats = useMemo(() => {
     const counter = new Map<string, number>()
@@ -77,14 +90,48 @@ export function FootprintsPage() {
     return [...counter.entries()].sort((a, b) => b[1] - a[1])
   }, [footprints])
 
+  const thisYearCount = useMemo(() => {
+    const yearStart = new Date(new Date().getFullYear(), 0, 1).getTime()
+    return footprints.filter((item) => item.visitedAt >= yearStart).length
+  }, [footprints])
+
+  // 时间线按月份分组，过滤后仍保留月份标题，避免筛选后结构塌陷
+  const timeline = useMemo(() => {
+    const keyword = query.trim().toLowerCase()
+    const matched = sorted.filter((item) => {
+      if (cityFilter && item.city !== cityFilter) return false
+      if (!keyword) return true
+      return `${item.placeName} ${item.city} ${item.note}`.toLowerCase().includes(keyword)
+    })
+    const groups = new Map<string, Footprint[]>()
+    for (const item of matched) {
+      const key = monthKey(item.visitedAt)
+      const list = groups.get(key)
+      if (list) list.push(item)
+      else groups.set(key, [item])
+    }
+    return [...groups.entries()].map(([key, list]) => ({ key, list }))
+  }, [sorted, query, cityFilter])
+
+  const filteredCount = timeline.reduce((sum, group) => sum + group.list.length, 0)
+  const topCities = cityStats.slice(0, 6)
+  const maxCityCount = topCities[0]?.[1] ?? 1
+
+  if (loading) {
+    return (
+      <div className="space-y-4 pt-4">
+        <div className="skeleton h-[188px] w-full rounded-[1.6rem]" />
+        <SkeletonList rows={2} />
+      </div>
+    )
+  }
+
   return (
-    <div className="space-y-5">
-      <header className="flex items-end justify-between gap-3 pt-4">
+    <div className="space-y-4">
+      <header className="page-head pt-3">
         <div className="min-w-0">
-          <p className="text-caption uppercase tracking-[0.22em] text-ink-3">Footprints</p>
-          <h1 className="mt-1.5 text-heading font-semibold leading-none tracking-tight text-ink sm:text-display">
-            {t('footprints.title')}
-          </h1>
+          <p className="page-kicker">Footprints</p>
+          <h1 className="page-title mt-1.5">{t('footprints.title')}</h1>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <IconButton label={tr('城市护照')} onClick={() => nav.navigate({ name: 'passport' })}>
@@ -96,9 +143,13 @@ export function FootprintsPage() {
           <IconButton label={tr('搜索')} onClick={openSearch}>
             <MagnifyingGlass size={17} />
           </IconButton>
-          <button type="button" className="btn-primary" onClick={() => nav.navigate({ name: 'footprintEditor' })}>
+          <button
+            type="button"
+            className="btn-primary px-3.5 sm:px-5"
+            onClick={() => nav.navigate({ name: 'footprintEditor' })}
+          >
             <Plus size={16} weight="bold" />
-            {t('footprints.checkin')}
+            <span className="hidden sm:inline">{t('footprints.checkin')}</span>
           </button>
         </div>
         <input
@@ -114,71 +165,55 @@ export function FootprintsPage() {
         />
       </header>
 
-      <div className="flex divide-x divide-line border-y border-line py-3.5">
-        <div className="min-w-0 flex-1 pr-3">
-          <p className="text-caption tracking-wide text-ink-3">{tr('地点')}</p>
-          <p className="mt-1 text-title font-semibold tabular-nums tracking-tight text-ink">
-            {footprints.length}
-            <span className="ml-0.5 text-caption font-normal text-ink-3">{tr('个')}</span>
-          </p>
-        </div>
-        <div className="min-w-0 flex-1 px-3">
-          <p className="text-caption tracking-wide text-ink-3">{tr('省份')}</p>
-          <p className="mt-1 text-title font-semibold tabular-nums tracking-tight text-ink">
-            {visitedProvinceCount}
-            <span className="ml-0.5 text-caption font-normal text-ink-3">{tr('个')}</span>
-          </p>
-        </div>
-        <div className="min-w-0 flex-1 pl-3">
-          <p className="text-caption tracking-wide text-ink-3">{tr('最近')}</p>
-          <p className="mt-1 truncate text-body-sm font-medium text-ink">
-            {footprints[0]?.placeName ?? '—'}
-          </p>
-        </div>
-      </div>
-
-      <div className="flex items-center gap-2">
-        <div className="flex shrink-0 gap-1 rounded-full border border-line bg-paper-2 p-1">
-          <button
-            type="button"
-            onClick={() => setMode('china')}
-            className={cn(
-              'press flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-note',
-              mode === 'china' ? 'bg-surface text-ink shadow-sm' : 'text-ink-3',
-            )}
-          >
-            <MapPin size={14} />
-            {t('footprints.china')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('list')}
-            className={cn(
-              'press flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-note',
-              mode === 'list' ? 'bg-surface text-ink shadow-sm' : 'text-ink-3',
-            )}
-          >
-            <ListBullets size={14} />
-            {t('footprints.list')}
-          </button>
-        </div>
-        {cityStats.length > 0 && mode !== 'china' ? (
-          <div className="hide-scrollbar flex min-w-0 flex-1 gap-1.5 overflow-x-auto">
-            {cityStats.slice(0, 8).map(([city, count]) => (
-              <span
-                key={city}
-                className="shrink-0 rounded-full border border-line px-2.5 py-1 text-caption text-ink-3"
-              >
-                {city} · {count}
-              </span>
-            ))}
+      {/* 概览：用一张深色卡片承载核心数字，替代原来平铺的三栏统计 */}
+      <section className="cover-0 relative overflow-hidden rounded-[1.6rem] px-5 py-5 text-white">
+        <div className="cover-texture pointer-events-none absolute inset-0" aria-hidden="true" />
+        <div className="relative">
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-caption uppercase tracking-[0.2em] text-[var(--on-cover-muted)]">
+                {tr('足迹总览')}
+              </p>
+              <p className="mt-2 flex items-baseline gap-1.5">
+                <span className="text-display font-semibold leading-none tabular-nums">
+                  {visitedProvinceCount}
+                </span>
+                <span className="text-note text-[var(--on-cover-muted)]">{tr('个省级地区')}</span>
+              </p>
+              <p className="mt-2 truncate text-note text-[var(--on-cover-strong)]">
+                {sorted[0]
+                  ? tr('最近打卡 · {name}', { name: sorted[0].placeName })
+                  : tr('还没有打卡记录')}
+              </p>
+            </div>
+            <div className="shrink-0 text-right">
+              <p className="text-heading-sm font-semibold leading-none tabular-nums">
+                {cityStats.length}
+              </p>
+              <p className="mt-1 text-caption text-[var(--on-cover-muted)]">{tr('座城市')}</p>
+            </div>
           </div>
-        ) : null}
-      </div>
 
-      {loading ? (
-        <SkeletonList rows={3} />
-      ) : footprints.length === 0 ? (
+          <div className="mt-4 flex items-end gap-4 border-t border-white/15 pt-3">
+            <div className="flex-1">
+              <p className="text-caption text-[var(--on-cover-muted)]">{tr('地点')}</p>
+              <p className="mt-0.5 text-body-lg font-semibold tabular-nums">{footprints.length}</p>
+            </div>
+            <div className="flex-1">
+              <p className="text-caption text-[var(--on-cover-muted)]">{tr('今年新增')}</p>
+              <p className="mt-0.5 text-body-lg font-semibold tabular-nums">{thisYearCount}</p>
+            </div>
+            <div className="flex-1">
+              <p className="text-caption text-[var(--on-cover-muted)]">{tr('去过城市')}</p>
+              <p className="mt-0.5 truncate text-body-lg font-semibold">
+                {cityStats[0]?.[0] ?? '—'}
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {footprints.length === 0 ? (
         <EmptyState
           icon={<EmptyArt variant="pin" />}
           title={tr('还没有足迹')}
@@ -194,81 +229,208 @@ export function FootprintsPage() {
             </button>
           }
         />
-      ) : mode === 'china' ? (
-        <div className="space-y-3">
-          <ChinaMap visits={visits.visited} onSelect={setSelected} />
-          {visits.visited.size > 0 ? (
-            <div className="flex flex-wrap gap-1.5">
-              {[...visits.visited.values()]
-                .sort((a, b) => b.places.length - a.places.length)
-                .map((visit) => (
-                  <button
-                    key={visit.short}
-                    type="button"
-                    onClick={() => setSelected(visit)}
-                    className="press chip px-2.5 py-1 text-note"
-                  >
-                    {visit.short}
-                    <span className="ml-0.5 tabular-nums text-ink-3">
-                      {visit.cities.length > 0
-                        ? tr('{n} 市', { n: visit.cities.length })
-                        : visit.places.length}
-                    </span>
-                  </button>
-                ))}
-            </div>
-          ) : (
-            <p className="text-center text-note text-ink-3">
-              {tr('给足迹补上城市或坐标，地图会自动点亮去过的省份')}
-            </p>
-          )}
-          {visits.overseas.length > 0 || visits.unknown.length > 0 ? (
-            <div className="rounded-xl border border-line bg-surface px-3 py-2.5">
-              <p className="text-note text-ink-3">
-                {tr('另有 {overseas} 个境外地点、{unknown} 个待归类地点，不计入中国省份地图。', {
-                  overseas: visits.overseas.length,
-                  unknown: visits.unknown.length,
-                })}
-              </p>
-            </div>
-          ) : null}
-        </div>
       ) : (
-        <div className="grid gap-2.5 lg:grid-cols-2">
-          {grouped.map(({ key, list }) => {
-            const isOpen = expandedGroups.has(key)
-            const visible = isOpen || list.length === 1 ? list : list.slice(0, 1)
-            return (
-              <div key={key} className="space-y-1.5">
-                {visible.map((footprint) => (
-                  <FootprintRow
-                    key={footprint.id}
-                    footprint={footprint}
-                    onDelete={() => setPendingDelete(footprint)}
-                  />
-                ))}
-                {list.length > 1 ? (
+        <>
+          <div className="sticky top-0 z-20 -mx-1 flex items-center gap-2 bg-paper/85 px-1 py-1 backdrop-blur">
+            <SegmentedTabs
+              value={mode}
+              onChange={(next) => setMode(next)}
+              className="shrink-0"
+              options={[
+                { value: 'map', label: t('footprints.china'), icon: <MapPin size={13} /> },
+                { value: 'timeline', label: t('footprints.list'), icon: <ListBullets size={13} /> },
+              ]}
+            />
+            {mode === 'timeline' ? (
+              <label className="relative min-w-0 flex-1">
+                <MagnifyingGlass
+                  size={14}
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3"
+                />
+                <input
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder={tr('搜索地点、城市或备注')}
+                  className="input h-9 pl-8 pr-8 text-body-sm"
+                />
+                {query ? (
                   <button
                     type="button"
-                    onClick={() =>
-                      setExpandedGroups((prev) => {
-                        const next = new Set(prev)
-                        if (next.has(key)) next.delete(key)
-                        else next.add(key)
-                        return next
-                      })
-                    }
-                    className="press w-full rounded-xl border border-dashed border-line px-2.5 py-1.5 text-caption text-ink-3 hover:text-ink"
+                    aria-label={tr('清除')}
+                    onClick={() => setQuery('')}
+                    className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-ink-3 hover:text-ink"
                   >
-                    {isOpen
-                      ? tr('收起重复记录')
-                      : tr('同一地点去过 {n} 次，展开', { n: list.length })}
+                    <X size={12} />
                   </button>
                 ) : null}
-              </div>
-            )
-          })}
-        </div>
+              </label>
+            ) : null}
+          </div>
+
+          {mode === 'map' ? (
+            <div className="space-y-3">
+              <ChinaMap visits={visits.visited} onSelect={setSelected} />
+
+              {visits.visited.size > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {[...visits.visited.values()]
+                    .sort((a, b) => b.places.length - a.places.length)
+                    .map((visit) => (
+                      <button
+                        key={visit.short}
+                        type="button"
+                        onClick={() => setSelected(visit)}
+                        className="press chip px-2.5 py-1 text-note"
+                      >
+                        {visit.short}
+                        <span className="ml-0.5 tabular-nums text-ink-3">
+                          {visit.cities.length > 0
+                            ? tr('{n} 市', { n: visit.cities.length })
+                            : visit.places.length}
+                        </span>
+                      </button>
+                    ))}
+                </div>
+              ) : (
+                <p className="rounded-xl border border-dashed border-line px-3 py-3 text-center text-note text-ink-3">
+                  {tr('给足迹补上城市或坐标，地图会自动点亮去过的省份')}
+                </p>
+              )}
+
+              {topCities.length > 0 ? (
+                <section className="panel p-4">
+                  <div className="mb-3 flex items-baseline justify-between">
+                    <h2 className="text-body font-medium text-ink">{tr('去得最多的城市')}</h2>
+                    <button
+                      type="button"
+                      onClick={() => setMode('timeline')}
+                      className="text-caption text-accent"
+                    >
+                      {tr('看时间线')}
+                    </button>
+                  </div>
+                  <div className="space-y-2.5">
+                    {topCities.map(([city, count], index) => (
+                      <button
+                        key={city}
+                        type="button"
+                        onClick={() => {
+                          setCityFilter(city)
+                          setMode('timeline')
+                        }}
+                        className="flex w-full items-center gap-3 text-left"
+                      >
+                        <span className="w-4 shrink-0 text-caption tabular-nums text-ink-3">
+                          {index + 1}
+                        </span>
+                        <span className="w-16 shrink-0 truncate text-body-sm text-ink">{city}</span>
+                        <span className="rank-track flex-1">
+                          <span
+                            className="rank-fill block"
+                            style={{ width: `${Math.max(8, (count / maxCityCount) * 100)}%` }}
+                          />
+                        </span>
+                        <span className="w-6 shrink-0 text-right text-caption tabular-nums text-ink-3">
+                          {count}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              ) : null}
+
+              {visits.overseas.length > 0 || visits.unknown.length > 0 ? (
+                <p className="rounded-xl border border-line bg-surface px-3 py-2.5 text-note leading-5 text-ink-3">
+                  {tr('另有 {overseas} 个境外地点、{unknown} 个待归类地点，不计入中国省份地图。', {
+                    overseas: visits.overseas.length,
+                    unknown: visits.unknown.length,
+                  })}
+                </p>
+              ) : null}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {cityStats.length > 0 ? (
+                <div className="hide-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1">
+                  <button
+                    type="button"
+                    onClick={() => setCityFilter('')}
+                    className={cn('chip shrink-0 px-2.5 py-1 text-caption', !cityFilter && 'chip-active')}
+                  >
+                    {tr('全部')}
+                  </button>
+                  {cityStats.slice(0, 12).map(([city, count]) => (
+                    <button
+                      key={city}
+                      type="button"
+                      onClick={() => setCityFilter(cityFilter === city ? '' : city)}
+                      className={cn(
+                        'chip shrink-0 px-2.5 py-1 text-caption',
+                        cityFilter === city && 'chip-active',
+                      )}
+                    >
+                      {city}
+                      <span className="ml-1 tabular-nums opacity-70">{count}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+
+              {timeline.length === 0 ? (
+                <EmptyState
+                  icon={<MagnifyingGlass size={20} />}
+                  title={tr('没有匹配的足迹')}
+                  hint={tr('换个关键词，或清空筛选再看。')}
+                  action={
+                    <button
+                      type="button"
+                      className="btn-ghost mt-1"
+                      onClick={() => {
+                        setQuery('')
+                        setCityFilter('')
+                      }}
+                    >
+                      {tr('清空筛选')}
+                    </button>
+                  }
+                />
+              ) : (
+                <>
+                  <p className="text-caption text-ink-3">
+                    {tr('共 {n} 条记录', { n: filteredCount })}
+                  </p>
+                  <div className="space-y-5">
+                    {timeline.map((group) => (
+                      <section key={group.key}>
+                        <header className="mb-2 flex items-center gap-2">
+                          <CalendarDots size={14} className="text-ink-3" />
+                          <h2 className="text-body-sm font-semibold text-ink">
+                            {monthTitle(group.key)}
+                          </h2>
+                          <span className="text-caption tabular-nums text-ink-3">
+                            {group.list.length}
+                          </span>
+                          <span className="h-px flex-1 bg-line" />
+                        </header>
+                        <div className="space-y-2.5">
+                          {group.list.map((footprint) => (
+                            <div key={footprint.id} className="timeline-item">
+                              <span className="timeline-dot" aria-hidden="true" />
+                              <FootprintRow
+                                footprint={footprint}
+                                onDelete={() => setPendingDelete(footprint)}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </section>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </>
       )}
 
       <Sheet

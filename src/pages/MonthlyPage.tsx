@@ -192,8 +192,8 @@ export function MonthlyPage() {
 
       <header className="flex items-end justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-caption uppercase tracking-[0.22em] text-ink-3">Monthly report</p>
-          <h1 className="mt-1.5 text-heading font-semibold leading-none tracking-tight text-ink">
+          <p className="page-kicker">Monthly report</p>
+          <h1 className="page-title mt-1.5">
             {tr('旅行月报')}
           </h1>
         </div>

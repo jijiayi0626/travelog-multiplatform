@@ -147,8 +147,8 @@ export function AboutPage() {
           <ArrowLeft size={19} />
         </button>
         <div>
-          <p className="text-caption uppercase tracking-[0.22em] text-ink-3">About</p>
-          <h1 className="mt-1.5 text-heading font-semibold leading-none tracking-tight text-ink sm:text-display">
+          <p className="page-kicker">About</p>
+          <h1 className="page-title mt-1.5">
             {tr('关于旅记')}
           </h1>
         </div>

@@ -117,8 +117,8 @@ export function CloudGalleryPage({ embedded = false }: { embedded?: boolean }) {
       <div className={embedded ? 'mx-auto w-full max-w-[820px] space-y-5 pb-8' : 'mx-auto mt-4 w-full max-w-[820px] space-y-5 pb-8'}>
         <header className="flex items-end justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-caption uppercase tracking-[0.22em] text-ink-3">Cloud Album</p>
-            <h1 className="mt-1.5 text-heading font-semibold leading-none tracking-tight text-ink sm:text-display">
+            <p className="page-kicker">Cloud Album</p>
+            <h1 className="page-title mt-1.5">
               {tr('云相册')}
             </h1>
           </div>
