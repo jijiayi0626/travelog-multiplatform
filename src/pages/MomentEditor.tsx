@@ -24,6 +24,12 @@ import { openNavigation } from '../components/NavigationSheet'
 import { isNative } from '../lib/native'
 import { isVoskModelReady, startOfflineListening } from '../lib/offline-speech'
 import { logVoiceError } from '../lib/speech'
+import {
+  canUseCloudSpeech,
+  getAsrPrefs,
+  startCloudListening,
+  type CloudRecorder,
+} from '../lib/cloud-speech'
 import { cn } from '../lib/cn'
 import { EditorScreen, FormBlock } from '../components/EditorScreen'
 import { ConfirmDialog, Field } from '../components/ui'
@@ -96,6 +102,7 @@ export function MomentEditor({ tripId, momentId }: { tripId: string; momentId?: 
   const nativeListenersRef = useRef<Array<{ remove: () => Promise<void> }>>([])
   const nativeStoppingRef = useRef(false)
   const offlineStopRef = useRef<(() => Promise<void>) | null>(null)
+  const cloudRecorderRef = useRef<CloudRecorder | null>(null)
   const offlineStartingRef = useRef(false)
   const offlineCancelledRef = useRef(false)
   // Vosk 的 partial 会在每个停顿后重置，需要单独累积已确定的分段
@@ -176,6 +183,8 @@ export function MomentEditor({ tripId, momentId }: { tripId: string; momentId?: 
 
   useEffect(() => {
     return () => {
+      cloudRecorderRef.current?.cancel()
+      cloudRecorderRef.current = null
       recognitionRef.current?.stop()
       recognitionRef.current = null
       if (offlineStopRef.current) {
@@ -251,9 +260,57 @@ export function MomentEditor({ tripId, momentId }: { tripId: string; momentId?: 
     await beginOfflineListening()
   }
 
+  /**
+   * 云端优先：录音后上传识别。返回 true 表示已接管本次点击（成功开始或已提示错误），
+   * 返回 false 时调用方继续走系统语音/离线模型。
+   */
+  const startCloudVoice = async (model: string): Promise<boolean> => {
+    if (!canUseCloudSpeech()) return false
+    const base = content
+    try {
+      const recorder = await startCloudListening({
+        model,
+        onResult: (text) => {
+          const value = text.trim()
+          if (!value) return
+          setContent(base ? `${base.trimEnd()}\n${value}` : value)
+          if (error) setError('')
+        },
+        onError: (message) => {
+          toast(tr('云端语音识别失败：{msg}', { msg: message }))
+        },
+        onEnd: () => {
+          cloudRecorderRef.current = null
+          setListening(false)
+        },
+      })
+      cloudRecorderRef.current = recorder
+      setListening(true)
+      toast(tr('正在录音，再点一次结束（云端识别）'))
+      return true
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      logVoiceError(`cloud: ${message}`)
+      if (/麦克风|权限/.test(message)) {
+        toast(tr(message))
+        return true
+      }
+      // 环境不支持录音等情况：继续走原来的系统语音/离线流程
+      return false
+    }
+  }
+
   /** 点一下开始，再点一下停；第一次会申请麦克风权限 */
   const toggleListening = async () => {
     if (listening) {
+      if (cloudRecorderRef.current) {
+        const recorder = cloudRecorderRef.current
+        cloudRecorderRef.current = null
+        setListening(false)
+        toast(tr('正在识别…'))
+        void recorder.stop()
+        return
+      }
       if (offlineStopRef.current) {
         stopOfflineListening()
         return
@@ -268,6 +325,15 @@ export function MomentEditor({ tripId, momentId }: { tripId: string; momentId?: 
         return
       }
       recognitionRef.current?.stop()
+      return
+    }
+
+    const prefs = getAsrPrefs()
+    if (prefs.provider === 'offline') {
+      await fallbackToOffline()
+      return
+    }
+    if (prefs.provider === 'auto' && (await startCloudVoice(prefs.model))) {
       return
     }
 

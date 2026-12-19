@@ -34,6 +34,12 @@ import { isNative } from '../lib/native'
 import { isVoskModelReady, startOfflineListening } from '../lib/offline-speech'
 import { parseExpenseSpeech } from '../lib/expense-speech'
 import { startSystemVoice } from '../lib/speech'
+import {
+  canUseCloudSpeech,
+  getAsrPrefs,
+  startCloudListening,
+  type CloudRecorder,
+} from '../lib/cloud-speech'
 import { EditorScreen, FormBlock } from '../components/EditorScreen'
 import { ConfirmDialog, Field } from '../components/ui'
 import { CategoryGlyph } from '../components/Icons'
@@ -70,6 +76,7 @@ export function ExpenseEditor({ tripId, expenseId }: { tripId: string; expenseId
   const [voicePrompt, setVoicePrompt] = useState(false)
   const voiceStopRef = useRef<(() => void) | null>(null)
   const voiceOfflineStopRef = useRef<(() => Promise<void>) | null>(null)
+  const voiceCloudRef = useRef<CloudRecorder | null>(null)
   const voiceHeardRef = useRef('')
   const voiceOfflineFinalRef = useRef('')
   const voiceCancelledRef = useRef(false)
@@ -372,9 +379,65 @@ export function ExpenseEditor({ tripId, expenseId }: { tripId: string; expenseId
     await fallbackToOfflineVoice()
   }
 
-  /** 点一下开始，再点一下停止；优先系统语音，不可用时回退离线识别 */
+  /** 云端优先：录音后上传识别；返回 true 表示已接管本次点击 */
+  const startCloudVoiceForExpense = async (model: string): Promise<boolean> => {
+    if (!canUseCloudSpeech()) return false
+    try {
+      const recorder = await startCloudListening({
+        model,
+        onResult: (text) => {
+          const value = text.trim()
+          voiceCloudRef.current = null
+          setVoiceListening(false)
+          setVoiceStarting(false)
+          if (!value) {
+            toast(tr('没听清，请再试一次'))
+            return
+          }
+          voiceHeardRef.current = value
+          applyVoiceExpense(value)
+        },
+        onError: (message) => {
+          voiceCloudRef.current = null
+          setVoiceListening(false)
+          setVoiceStarting(false)
+          toast(tr('云端语音识别失败：{msg}', { msg: message }))
+        },
+        onEnd: () => {
+          voiceCloudRef.current = null
+          setVoiceListening(false)
+          setVoiceStarting(false)
+        },
+      })
+      voiceCloudRef.current = recorder
+      setVoiceListening(true)
+      setVoiceStarting(false)
+      toast(tr('正在录音，再点一次结束（云端识别）'))
+      return true
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (/麦克风|权限/.test(message)) {
+        setVoiceListening(false)
+        setVoiceStarting(false)
+        toast(tr(message))
+        return true
+      }
+      // 环境不支持录音等情况：继续走原来的系统语音/离线流程
+      return false
+    }
+  }
+
+  /** 点一下开始，再点一下停止；优先云端识别，再按设置回退系统语音/离线识别 */
   const toggleVoiceExpense = async () => {
     if (voiceListening) {
+      if (voiceCloudRef.current) {
+        const recorder = voiceCloudRef.current
+        voiceCloudRef.current = null
+        setVoiceListening(false)
+        toast(tr('正在识别…'))
+        void recorder.stop()
+        return
+      }
       stopVoice()
       return
     }
@@ -383,6 +446,15 @@ export function ExpenseEditor({ tripId, expenseId }: { tripId: string; expenseId
     voiceOfflineFinalRef.current = ''
     setVoiceStarting(true)
     try {
+      const prefs = getAsrPrefs()
+      if (prefs.provider === 'offline') {
+        setVoiceStarting(false)
+        await fallbackToOfflineVoice()
+        return
+      }
+      if (prefs.provider === 'auto' && (await startCloudVoiceForExpense(prefs.model))) {
+        return
+      }
       await startSystemVoiceForExpense()
     } catch (error) {
       setVoiceListening(false)
@@ -393,6 +465,8 @@ export function ExpenseEditor({ tripId, expenseId }: { tripId: string; expenseId
 
   useEffect(() => {
     return () => {
+      voiceCloudRef.current?.cancel()
+      voiceCloudRef.current = null
       voiceStopRef.current?.()
       voiceStopRef.current = null
       if (voiceOfflineStopRef.current) {

@@ -139,13 +139,18 @@ export async function api<T>(
 
   try {
     const bearer = options.token ?? (options.auth === false ? '' : config.token)
+    const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData
     const response = await fetch(`${apiOrigin()}${path}`, {
       method: options.method ?? 'GET',
       headers: {
-        'content-type': 'application/json',
+        ...(isForm ? {} : { 'content-type': 'application/json' }),
         ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
       },
-      body: options.body ? JSON.stringify(options.body) : undefined,
+      body: options.body
+        ? isForm
+          ? (options.body as FormData)
+          : JSON.stringify(options.body)
+        : undefined,
       signal: controller.signal,
     })
     const text = await response.text()
@@ -416,6 +421,33 @@ export async function readReceipt(image: string): Promise<ReceiptResult> {
     method: 'POST',
     body: { image },
     timeoutMs: 60000,
+  })
+}
+
+export interface TranscribeResult {
+  text: string
+  model: string
+  base: string
+}
+
+/** 云端语音识别：上传录音，由服务端用 PearAPI（星辰 ASR 优先）转文字 */
+export async function transcribeAudio(
+  audio: Blob,
+  model = 'auto',
+): Promise<TranscribeResult> {
+  if (!isSignedIn()) throw new ApiError('请先在「云同步」里登录后使用云端语音识别', 401)
+  const form = new FormData()
+  const name = audio.type.includes('mp4')
+    ? 'speech.m4a'
+    : audio.type.includes('ogg')
+      ? 'speech.ogg'
+      : 'speech.webm'
+  form.append('file', audio, name)
+  form.append('model', model)
+  return api<TranscribeResult>('/ai/transcribe', {
+    method: 'POST',
+    body: form,
+    timeoutMs: 90000,
   })
 }
 

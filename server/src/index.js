@@ -2494,6 +2494,109 @@ async function handleReceipt(request, env) {
   return json(receipt, 200, env, request)
 }
 
+/* ---------------- 云端语音识别（OpenAI 兼容 audio/transcriptions） ---------------- */
+
+/** PearAPI 三个入口，按「主站 → 亚太 → Cloudflare」顺序回退 */
+const ASR_BASES = [
+  'https://api.pearapi.ai',
+  'https://as-api.pearapi.ai',
+  'https://cf-api.pearapi.ai',
+]
+
+/** 模型优先级：默认星辰 ASR（含增强版），不可用时退到实测可用的 Qwen3 / Whisper */
+const ASR_MODELS = [
+  'xingchenasr-v3.2-ultra',
+  'xingchenasr-v3.2',
+  'Qwen3-ASR-1.7B',
+  'whisper-large-v3-turbo',
+]
+
+const ASR_MAX_BYTES = 12 * 1024 * 1024
+const ASR_TIMEOUT_MS = 45_000
+
+function asrModelOrder(requested) {
+  const wanted = String(requested || '').trim()
+  if (!wanted || wanted === 'auto') return [...ASR_MODELS]
+  return [wanted, ...ASR_MODELS.filter((model) => model !== wanted)]
+}
+
+/** 渠道不可用/N 模型不存在时，换入口没有意义，直接尝试下一个模型 */
+function isModelUnavailable(message) {
+  return /渠道不可用|无可用渠道|模型不存在|model.*not.*(found|exist|available)|no available channel/i.test(
+    String(message || ''),
+  )
+}
+
+async function transcribeWith(base, key, model, file, filename) {
+  const form = new FormData()
+  form.append('file', file, filename)
+  form.append('model', model)
+  form.append('response_format', 'json')
+  const response = await fetch(`${base}/v1/audio/transcriptions`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${key}` },
+    body: form,
+    signal: AbortSignal.timeout(ASR_TIMEOUT_MS),
+  })
+  const raw = await response.text()
+  let data = null
+  try {
+    data = JSON.parse(raw)
+  } catch {
+    data = null
+  }
+  if (!response.ok) {
+    const detail = data?.error?.message || data?.message || raw.slice(0, 160)
+    throw new Error(detail || `HTTP ${response.status}`)
+  }
+  if (!data) throw new Error('语音识别返回了无法解析的数据')
+  return String(data.text ?? data.result ?? '').trim()
+}
+
+async function handleTranscribe(request, env) {
+  const user = await requireUser(request, env)
+  await rateLimit(env, bucketKey(request, 'ai-transcribe'), 60, 3600, '语音识别太频繁，请稍后再试')
+
+  let form
+  try {
+    form = await request.formData()
+  } catch {
+    throw new HttpError(400, '请使用 multipart/form-data 上传音频')
+  }
+  const file = form.get('file') || form.get('audio')
+  if (!file || typeof file === 'string') throw new HttpError(400, '缺少音频文件')
+  if (file.size === 0) throw new HttpError(400, '音频文件为空')
+  if (file.size > ASR_MAX_BYTES) throw new HttpError(413, '录音过长，请缩短后重试')
+
+  const key = (env.PEAR_API_KEY || '').trim()
+  if (!key) throw new HttpError(503, '云端语音识别未配置，请先在服务端设置 PEAR_API_KEY')
+
+  const bases = (env.PEAR_ASR_BASES || ASR_BASES.join(','))
+    .split(',')
+    .map((item) => item.trim().replace(/\/+$/, ''))
+    .filter(Boolean)
+  const models = asrModelOrder(form.get('model'))
+  const filename = file.name || 'speech.webm'
+  let lastError = ''
+
+  for (const model of models) {
+    for (const base of bases) {
+      try {
+        const text = await transcribeWith(base, key, model, file, filename)
+        console.log(`asr user=${user.id} model=${model} base=${base} chars=${text.length}`)
+        return json({ text, model, base }, 200, env, request)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        lastError = `${model} @ ${base}: ${message}`
+        console.error(`asr failed ${lastError}`)
+        if (isModelUnavailable(message)) break
+      }
+    }
+  }
+
+  throw new HttpError(502, `语音识别失败：${lastError || '未知错误'}`)
+}
+
 /* ---------------- AI 异步任务 ---------------- */
 
 const AI_JOB_MAX = 30
@@ -3542,6 +3645,7 @@ async function handleApi(request, env, url, ctx) {
   }
   if (route === 'POST /api/ai/complete') return await handleAI(request, env)
   if (route === 'POST /api/ai/receipt') return await handleReceipt(request, env)
+  if (route === 'POST /api/ai/transcribe') return await handleTranscribe(request, env)
   if (route === 'GET /api/ai/config') return await handleAIConfig(request, env)
   if (route === 'GET /api/ai/models') return await handleAIModels(request, env)
   if (route === 'POST /api/ai/jobs') return await handleAIJobCreate(request, env, ctx)

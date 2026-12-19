@@ -95,6 +95,13 @@ import {
 import { openOnboarding } from '../lib/onboarding'
 import { getAIPrefs, orderLabel, setAIPrefs, type AIOrder } from '../lib/ai-prefs'
 import {
+  ASR_MODELS,
+  ASR_PROVIDERS,
+  getAsrPrefs,
+  setAsrPrefs,
+  type AsrProvider,
+} from '../lib/cloud-speech'
+import {
   getAutoCheckinSettings,
   getAutoCheckinStatus,
   setAutoCheckinSettings,
@@ -200,6 +207,7 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean }) {
   const [aiJobs, setAIJobs] = useState<AIJob[]>(() => getAIJobs())
   const [guestTools, setGuestTools] = useState(false)
   const [aiPrefs, setAIPrefsState] = useState(() => getAIPrefs())
+  const [asrPrefs, setAsrPrefsState] = useState(() => getAsrPrefs())
   const [geoTestBusy, setGeoTestBusy] = useState(false)
   const [geoTestResult, setGeoTestResult] = useState<{
     areaLabel: string
@@ -670,6 +678,14 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean }) {
     const next = setAIPrefs({ localFallback: !aiPrefs.localFallback })
     setAIPrefsState(next)
     toast(next.localFallback ? '云端失败时会使用本地规则' : '已关闭本地兜底')
+  }
+
+  const chooseAsrProvider = (provider: AsrProvider) => {
+    setAsrPrefsState(setAsrPrefs({ provider }))
+  }
+
+  const chooseAsrModel = (model: string) => {
+    setAsrPrefsState(setAsrPrefs({ model }))
   }
 
   /** 定位测试：拿到坐标后反查行政区，直接显示到街道 */
@@ -1542,6 +1558,69 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean }) {
               </button>
             ))}
           </div>
+        </div>
+
+        <div className="border-t border-line pt-3">
+          <p className="text-body-sm text-ink">{tr('语音识别方式')}</p>
+          <p className="mt-0.5 text-caption leading-4 text-ink-3">
+            {tr('语音速记和语音记账使用。云端识别需要登录云同步，失败会自动回退系统语音或离线模型。')}
+          </p>
+          <div className="mt-2 grid grid-cols-3 gap-1.5">
+            {ASR_PROVIDERS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={asrPrefs.provider === item.id}
+                onClick={() => chooseAsrProvider(item.id)}
+                className={cn(
+                  'press rounded-lg border px-2 py-2 text-caption transition-colors',
+                  asrPrefs.provider === item.id
+                    ? 'border-accent bg-accent/10 font-medium text-accent'
+                    : 'border-line text-ink-2',
+                )}
+              >
+                {tr(item.label)}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1.5 text-caption leading-4 text-ink-3">
+            {tr(ASR_PROVIDERS.find((item) => item.id === asrPrefs.provider)?.note || '')}
+          </p>
+
+          {asrPrefs.provider === 'auto' ? (
+            <div className="mt-3 space-y-1.5">
+              <p className="text-caption text-ink-3">{tr('云端模型')}</p>
+              {ASR_MODELS.map((model) => (
+                <button
+                  key={model.id}
+                  type="button"
+                  aria-pressed={asrPrefs.model === model.id}
+                  onClick={() => chooseAsrModel(model.id)}
+                  className={cn(
+                    'press flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-colors',
+                    asrPrefs.model === model.id ? 'border-accent bg-accent/10' : 'border-line',
+                  )}
+                >
+                  <span className="min-w-0">
+                    <span
+                      className={cn(
+                        'block truncate text-body-sm',
+                        asrPrefs.model === model.id ? 'font-medium text-accent' : 'text-ink',
+                      )}
+                    >
+                      {tr(model.label)}
+                    </span>
+                    <span className="mt-0.5 block truncate text-caption text-ink-3">
+                      {tr(model.note)}
+                    </span>
+                  </span>
+                  {asrPrefs.model === model.id ? (
+                    <span className="shrink-0 text-caption text-accent">{tr('当前')}</span>
+                  ) : null}
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
 
         <div className="flex items-center gap-3">
