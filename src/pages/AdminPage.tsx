@@ -720,18 +720,37 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
                   onClick={() => {
                     if (enrichBusy) return
                     setEnrichBusy(true)
-                    void adminEnrichLaunches()
-                      .then(async (result) => {
+                    void (async () => {
+                      // 服务端每批只处理 5 条（受 Worker 子请求上限限制），
+                      // 这里循环跑到没有待补记录，或某轮补不出新信息为止。
+                      let checked = 0
+                      let updated = 0
+                      try {
+                        for (let round = 0; round < 20; round += 1) {
+                          const result = await adminEnrichLaunches()
+                          checked += result.checked
+                          updated += result.updated
+                          if (
+                            result.checked === 0 ||
+                            result.updated === 0 ||
+                            (result.remaining ?? 0) === 0
+                          ) {
+                            break
+                          }
+                        }
                         await loadLaunches(launchDays)
                         setLaunchNotice(
                           tr('已检查 {checked} 条，补全 {n} 条地区', {
-                            checked: result.checked,
-                            n: result.updated,
+                            checked,
+                            n: updated,
                           }),
                         )
-                      })
-                      .catch(handleError)
-                      .finally(() => setEnrichBusy(false))
+                      } catch (error) {
+                        handleError(error)
+                      } finally {
+                        setEnrichBusy(false)
+                      }
+                    })()
                   }}
                 >
                   {enrichBusy ? tr('补全中…') : tr('补全街道')}

@@ -520,12 +520,18 @@ async function ipLocate(ip) {
 }
 
 /**
- * 补全启动记录，返回是否真的写入了地区：
- * - 有设备定位坐标：解析到街道，写入定位字段（准确）；反查失败仍写入坐标并继续走 IP 兜底。
- * - 没有设备坐标（或街道没解析出来）：解析 IP 归属地，写入 ip_* 字段，不冒充设备街道。
+ * 补全启动记录，返回是否真的写入了信息：
+ * - 有设备定位坐标：解析到街道，写入定位字段（准确）；反查失败仍写入坐标。
+ * - IP 归属地单独解析并写入 ip_* 字段，不冒充设备街道。两边各补各的：
+ *   设备街道解析成功后仍会继续写 IP 归属地，保证两类信息都记录。
+ * - options.device / options.ip 可控制只补其中一边（后台补全旧记录用）。
  */
-async function enrichLaunchRecord(env, id, point, info) {
-  if (point) {
+async function enrichLaunchRecord(env, id, point, info, options = {}) {
+  const wantDevice = options.device !== false
+  const wantIp = options.ip !== false
+  let changed = false
+
+  if (wantDevice && point) {
     const geo = await reverseGeo(point.lat, point.lon, env.NOMINATIM_BASE)
     if (geo) {
       await env.DB.prepare(
@@ -550,19 +556,22 @@ async function enrichLaunchRecord(env, id, point, info) {
         )
         .run()
         .catch(() => {})
-      return true
+      changed = true
+    } else {
+      // 反查失败也先把坐标存下来，避免这条记录完全没有位置信息
+      await env.DB.prepare('UPDATE app_launches SET latitude = ?, longitude = ? WHERE id = ?')
+        .bind(point.lat, point.lon, id)
+        .run()
+        .catch(() => {})
     }
-    // 反查失败也先把坐标存下来，避免这条记录完全没有位置信息
-    await env.DB.prepare('UPDATE app_launches SET latitude = ?, longitude = ? WHERE id = ?')
-      .bind(point.lat, point.lon, id)
-      .run()
-      .catch(() => {})
   }
+
+  if (!wantIp) return changed
 
   // IPv4 的归属地库最全，优先用它
   const located = await ipLocate(info.ipV4 || info.ip || info.ipV6)
-  if (!located) return false
-  const geo = await reverseGeo(located.lat, located.lon, env.NOMINATIM_BASE)
+  if (!located) return changed
+  const ipGeo = await reverseGeo(located.lat, located.lon, env.NOMINATIM_BASE)
   await env.DB.prepare(
     `UPDATE app_launches
      SET ip_latitude = ?, ip_longitude = ?,
@@ -576,11 +585,11 @@ async function enrichLaunchRecord(env, id, point, info) {
     .bind(
       located.lat,
       located.lon,
-      geo?.street || '',
-      geo?.areaLabel || '',
-      located.city || geo?.city || '',
-      located.region || geo?.province || '',
-      located.country || geo?.country || '',
+      ipGeo?.street || '',
+      ipGeo?.areaLabel || '',
+      located.city || ipGeo?.city || '',
+      located.region || ipGeo?.province || '',
+      located.country || ipGeo?.country || '',
       id,
     )
     .run()
@@ -684,16 +693,19 @@ async function handleAppLaunch(request, env, ctx) {
   return json({ ok: true, valid: Boolean(valid) }, 200, env, request)
 }
 
-/** 后台一键补全：把最近没有街道的启动记录重新解析一次 */
+/** 后台一键补全：把缺设备街道或缺 IP 归属地的启动记录重新解析一次（两边分别补） */
 async function handleAdminLaunchEnrich(request, env) {
   await requireAdmin(request, env)
+  // 任一字段缺失都算待补全：只缺 IP 归属地（或只缺设备街道）的旧记录也会被选中
+  const missing =
+    "(street IS NULL OR street = '' OR ip_street IS NULL OR ip_street = '')"
+  // 单条最多 7 个子请求（IP 3 源 + 设备/IP 各 2 源逆地理），一批 5 条控制在 Worker 子请求上限内
   const rows = await env.DB.prepare(
-    `SELECT id, ip, ip_v4, ip_v6, city, region, country, latitude, longitude
+    `SELECT id, ip, ip_v4, ip_v6, city, region, country, latitude, longitude, street, ip_street
      FROM app_launches
-     WHERE (street IS NULL OR street = '')
-       AND (ip_street IS NULL OR ip_street = '')
+     WHERE ${missing}
      ORDER BY created_at DESC
-     LIMIT 8`,
+     LIMIT 5`,
   ).all()
   const list = rows.results || []
   let updated = 0
@@ -702,9 +714,12 @@ async function handleAdminLaunchEnrich(request, env) {
     const results = await Promise.all(
       batch.map(async (row) => {
         const point =
-          row.latitude && row.longitude
+          Number.isFinite(row.latitude) && Number.isFinite(row.longitude)
             ? { lat: row.latitude, lon: row.longitude }
             : null
+        const needDevice = !row.street && Boolean(point)
+        const needIp = !row.ip_street
+        if (!needDevice && !needIp) return false
         const info = {
           ip: row.ip || '',
           ipV4: row.ip_v4 || '',
@@ -713,12 +728,23 @@ async function handleAdminLaunchEnrich(request, env) {
           region: row.region || '',
           country: row.country || '',
         }
-        return enrichLaunchRecord(env, row.id, point, info)
+        return enrichLaunchRecord(env, row.id, point, info, {
+          device: needDevice,
+          ip: needIp,
+        })
       }),
     )
     updated += results.filter(Boolean).length
   }
-  return json({ ok: true, checked: list.length, updated }, 200, env, request)
+  const left = await env.DB.prepare(`SELECT COUNT(*) AS n FROM app_launches WHERE ${missing}`)
+    .first()
+    .catch(() => null)
+  return json(
+    { ok: true, checked: list.length, updated, remaining: Number(left?.n) || 0 },
+    200,
+    env,
+    request,
+  )
 }
 
 /** 后台启动统计：有效启动次数、独立 IP、按天趋势与最近记录 */
@@ -2494,31 +2520,16 @@ async function handleReceipt(request, env) {
   return json(receipt, 200, env, request)
 }
 
-/* ---------------- 云端语音识别（OpenAI 兼容 audio/transcriptions） ---------------- */
+/* ---------------- 云端语音识别（OpenAI 兼容 /audio/transcriptions） ---------------- */
 
-/** PearAPI 三个入口，按「主站 → 亚太 → Cloudflare」顺序回退 */
-const ASR_BASES = [
-  'https://api.pearapi.ai',
-  'https://as-api.pearapi.ai',
-  'https://cf-api.pearapi.ai',
-]
-
-/** 模型优先级：默认星辰 ASR（含增强版），不可用时退到实测可用的 Qwen3 / Whisper */
-const ASR_MODELS = [
-  'xingchenasr-v3.2-ultra',
-  'xingchenasr-v3.2',
-  'Qwen3-ASR-1.7B',
-  'whisper-large-v3-turbo',
-]
+/**
+ * 复用后台「AI 接口」里配置的 OpenAI 兼容通道，不依赖专用语音密钥。
+ * 模型优先用后台 endpoint 自己配的模型；客户端可指定 auto 或自带候选。
+ */
+const ASR_FALLBACK_MODELS = ['Qwen3-ASR-1.7B', 'whisper-large-v3-turbo']
 
 const ASR_MAX_BYTES = 12 * 1024 * 1024
 const ASR_TIMEOUT_MS = 45_000
-
-function asrModelOrder(requested) {
-  const wanted = String(requested || '').trim()
-  if (!wanted || wanted === 'auto') return [...ASR_MODELS]
-  return [wanted, ...ASR_MODELS.filter((model) => model !== wanted)]
-}
 
 /** 渠道不可用/N 模型不存在时，换入口没有意义，直接尝试下一个模型 */
 function isModelUnavailable(message) {
@@ -2528,11 +2539,14 @@ function isModelUnavailable(message) {
 }
 
 async function transcribeWith(base, key, model, file, filename) {
+  // 后台配置的 base 通常带 /v1；没带时补上
+  const root = String(base || 'https://api.openai.com/v1').replace(/\/+$/, '')
+  const url = /\/v\d+$/i.test(root) ? `${root}/audio/transcriptions` : `${root}/v1/audio/transcriptions`
   const form = new FormData()
   form.append('file', file, filename)
   form.append('model', model)
   form.append('response_format', 'json')
-  const response = await fetch(`${base}/v1/audio/transcriptions`, {
+  const response = await fetch(url, {
     method: 'POST',
     headers: { authorization: `Bearer ${key}` },
     body: form,
@@ -2555,6 +2569,7 @@ async function transcribeWith(base, key, model, file, filename) {
 
 async function handleTranscribe(request, env) {
   const user = await requireUser(request, env)
+  const config = await requireAIAccess(env, user)
   await rateLimit(env, bucketKey(request, 'ai-transcribe'), 60, 3600, '语音识别太频繁，请稍后再试')
 
   let form
@@ -2568,26 +2583,36 @@ async function handleTranscribe(request, env) {
   if (file.size === 0) throw new HttpError(400, '音频文件为空')
   if (file.size > ASR_MAX_BYTES) throw new HttpError(413, '录音过长，请缩短后重试')
 
-  const key = (env.PEAR_API_KEY || '').trim()
-  if (!key) throw new HttpError(503, '云端语音识别未配置，请先在服务端设置 PEAR_API_KEY')
+  const requested = String(form.get('model') || 'auto').trim()
+  // 只走 OpenAI 兼容的 endpoint；Workers AI 没有 audio/transcriptions 接口
+  const endpoints = (config.endpoints || []).filter(
+    (item) => (item.type || 'openai') !== 'workers' && item.key && item.base,
+  )
+  if (endpoints.length === 0) {
+    throw new HttpError(503, '云端语音识别未配置：请在管理后台「AI 接口」添加 OpenAI 兼容接口')
+  }
 
-  const bases = (env.PEAR_ASR_BASES || ASR_BASES.join(','))
-    .split(',')
-    .map((item) => item.trim().replace(/\/+$/, ''))
-    .filter(Boolean)
-  const models = asrModelOrder(form.get('model'))
-  const filename = file.name || 'speech.webm'
   let lastError = ''
-
-  for (const model of models) {
-    for (const base of bases) {
+  for (const endpoint of endpoints) {
+    const endpointModels = []
+    if (requested && requested !== 'auto') endpointModels.push(requested)
+    endpointModels.push(endpoint.model)
+    endpointModels.push(...ASR_FALLBACK_MODELS)
+    const models = [...new Set(endpointModels.filter(Boolean))]
+    for (const model of models) {
       try {
-        const text = await transcribeWith(base, key, model, file, filename)
-        console.log(`asr user=${user.id} model=${model} base=${base} chars=${text.length}`)
-        return json({ text, model, base }, 200, env, request)
+        const text = await transcribeWith(
+          endpoint.base,
+          endpoint.key,
+          model,
+          file,
+          file.name || 'speech.webm',
+        )
+        console.log(`asr user=${user.id} model=${model} endpoint=${endpoint.name} chars=${text.length}`)
+        return json({ text, model, base: endpoint.base }, 200, env, request)
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
-        lastError = `${model} @ ${base}: ${message}`
+        lastError = `${model} @ ${endpoint.name}: ${message}`
         console.error(`asr failed ${lastError}`)
         if (isModelUnavailable(message)) break
       }

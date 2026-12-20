@@ -29,7 +29,9 @@
 | 年度回顾 | 按年份汇总：旅行天数、城市、照片、全年花费柱状图、分类占比、最长旅程 |
 | 导出 | 单个旅程导出 Markdown（日程 / 记录 / 账本 / 清单）、账本导出 CSV、全量备份 JSON |
 | 全局 | `⌘K` / `/` 搜索、`?` 快捷键面板、`N` 新建旅程、离线提示、PWA 安装 |
-| 云同步 | 本地优先；提供接口契约与替换注入点，后端接入后即可多端同步 |
+| 本地 AI | 可下载离线小模型（默认 Qwen3 0.6B / 备选 Qwen2.5 0.5B，默认 ModelScope 源），Web Worker 推理、可停止生成；模型统一在「我的 → 离线模型」管理 |
+| 语音输入 | 速记 / 记账支持云端识别（Worker 代理后台配置的 OpenAI 兼容 AI 接口，自动尝试 Qwen3-ASR / Whisper）、系统语音与离线 Vosk 模型 |
+| 下载更新 | 内置 73 条 GitHub 加速前缀（保留节点一/二）＋直连，自动测响应延迟选最快；正式版 / 预览版通道；关于页与应用内检查更新 |
 
 ## 省份地图说明
 
@@ -45,7 +47,7 @@
 - **构建**：Vite 8 + TypeScript 7
 - **UI**：React 19、Tailwind CSS v4（自定义设计令牌）、Phosphor Icons
 - **状态**：React Hooks + Context（刷新信号 / Toast / 导航）
-- **存储**：IndexedDB（9 个 object store，含 `plans`），无后端依赖
+- **存储**：本地优先 IndexedDB（`src/lib/db.ts`），登录后经 Cloudflare Worker 同步到 D1 / R2
 - **原生容器**：Capacitor 7（Android 工程已生成）
 - **PWA**：manifest + service worker，离线打开壳层
 
@@ -56,17 +58,18 @@ src/
 ├── App.tsx                 # hash 路由 + 全局上下文（Toast / 导航 / 搜索 / 快捷键）
 ├── index.css               # 设计令牌、暗色与主题色覆盖、组件类、动效
 ├── components/
-│   ├── AppShell.tsx        # 桌面侧栏 + 移动端 5 项底部导航
+│   ├── AppShell.tsx        # 桌面侧栏 + 移动端悬浮胶囊底部导航
 │   ├── cards.tsx           # 旅行卡、记录卡、账目行、清单行、足迹行
 │   ├── charts.tsx          # 环形图、月度柱状图、预算条、每日密度条
 │   ├── ui.tsx              # 基础组件（Sheet / Dialog / Tabs / Field…）
 │   ├── SearchPalette.tsx   # ⌘K 全局搜索
 │   ├── ShortcutsSheet.tsx  # 快捷键面板
 │   ├── Lightbox.tsx        # 图片灯箱（翻页 / 滑动 / 下载）
-│   ├── WorldMap.tsx        # 足迹星图
 │   ├── ChinaMap.tsx        # 中国省份足迹地图
-│   ├── EmptyArt.tsx        # 空态插画
-│   └── InstallBanner.tsx   # PWA 安装提示
+│   ├── LocalModelPanel.tsx # 本地小模型面板
+│   ├── UpdatePrompt.tsx    # 更新提示弹窗
+│   └── EmptyArt.tsx        # 空态插画
+├── workers/                # local-model.worker.ts 本地小模型推理 Worker
 ├── pages/                  # 行程 / 详情（日程·时间线·账本·清单·旅伴）/ 相册 / 足迹 / 账本 / 我的 / 各编辑器
 └── lib/
     ├── types.ts            # 领域模型（与 HarmonyOS 版字段一致）
@@ -94,20 +97,21 @@ npm run preview    # 本地预览生产构建
 
 ## 部署 Web / PWA
 
-`npm run build` 后把 `dist/` 丢到任意静态托管即可（Nginx、OBS、Vercel、GitHub Pages）。
+前后端由**同一个 Cloudflare Worker** 托管：先在仓库根 `npm run build`，再 `cd server && npx wrangler deploy`（`wrangler.toml` 的 `[assets]` 托管 `../dist`，`/api/*` 与 `/runtime/*` 走 Worker，D1 存数据、R2 存照片与运行时）。详见 [`server/README.md`](server/README.md)。
 
+- `dist/` 仍可单独丢到静态托管（Nginx、Vercel、GitHub Pages）浏览本地功能，但云同步、账号、管理后台、AI 与云端语音需要 Worker。
 - 构建使用相对路径（`base: './'`），可以部署在子目录。
 - PWA 安装与 Service Worker 需要 **HTTPS**（localhost 除外）。首次访问后刷新一次即可离线打开。
 - 图标与 manifest 位于 `public/`，已生成 192 / 512 / 180 三种尺寸。
 
 ## 下载 APK
 
-由 GitHub Actions（`ubuntu-24.04` / x86_64）自动构建，产物见 [Releases · v2.0.0](https://github.com/jijiayi0626/travelog-multiplatform/releases/tag/v2.0.0)：
+由 GitHub Actions（`ubuntu-24.04` / x86_64）自动构建，产物见 [Releases](https://github.com/jijiayi0626/travelog-multiplatform/releases)（当前最新 `v0.0.3.2`）：
 
-- [Debug APK](https://github.com/jijiayi0626/travelog-multiplatform/releases/download/v2.0.0/travelog-2.0.0-debug.apk)（约 4 MB，可直接安装）
-- [Release APK](https://github.com/jijiayi0626/travelog-multiplatform/releases/download/v2.0.0/travelog-2.0.0-release.apk)（约 3 MB，CI 临时签名，正式发布请换成自有 keystore）
+- [Debug APK](https://github.com/jijiayi0626/travelog-multiplatform/releases/download/v0.0.3.2/travelog-0.0.3.2-debug.apk)（约 7.3 MB，可直接安装）
+- [Release APK](https://github.com/jijiayi0626/travelog-multiplatform/releases/download/v0.0.3.2/travelog-0.0.3.2-release.apk)（约 2.9 MB，正式签名发布）
 
-包名 `com.travellog.app`，minSdk 23 / targetSdk 35，versionCode 38 / versionName 2.3.0。应用为 WebView + Java 实现，**不含 native 库**，单个 APK 兼容 `arm64-v8a` / `armeabi-v7a` / `x86_64`。
+包名 `com.travellog.app`，minSdk 23 / targetSdk 35，versionCode 76 / versionName 0.0.3.2。工程为 Capacitor 7（`android/`），ONNX Runtime WASM 不打包进 APK，首次使用本地小模型时从 Worker/R2 下载。
 
 ### 构建 APK
 
@@ -166,9 +170,9 @@ npm run ios:open
 
 ## 多端数据与同步
 
-- 目前所有数据保存在设备本地（IndexedDB），**不会自动跨设备**。
-- 数据模型与 HarmonyOS 版字段一致（`Trip / Moment / Expense / ChecklistItem / Footprint / Member / Profile`），方便共用一套后端。
-- 同步契约见 [docs/SYNC_API_CONTRACT.md](docs/SYNC_API_CONTRACT.md)。接入时实现远程 Repository 与 SyncService，并替换 `src/lib/repo.ts` 的调用即可，页面无需改动。
+- 本地优先（IndexedDB），离线可用；登录后自动同步到 Cloudflare D1（数据）与 R2（照片 / 封面 / 头像），多设备同时在线。
+- 数据模型与 HarmonyOS 版字段一致（`Trip / Moment / Expense / ChecklistItem / Footprint / Member / Profile`）。
+- 同步接口契约见 [docs/SYNC_API_CONTRACT.md](docs/SYNC_API_CONTRACT.md)。
 
 ## 设计说明
 

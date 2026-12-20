@@ -3,7 +3,7 @@ import { logVoiceError } from './speech'
 
 /**
  * 云端语音识别：录音后上传到服务端 /api/ai/transcribe，
- * 由 Worker 用 PearAPI（星辰 ASR 优先，失败自动退到 Qwen3 / Whisper）转文字。
+ * 由 Worker 用管理后台「AI 接口」里配置的 OpenAI 兼容通道（自动尝试 Qwen3 / Whisper）转文字。
  */
 
 export type AsrProvider = 'auto' | 'system' | 'offline'
@@ -15,10 +15,8 @@ export interface AsrModelOption {
 }
 
 export const ASR_MODELS: AsrModelOption[] = [
-  { id: 'auto', label: '自动（星辰优先）', note: '按星辰增强 → 星辰 → Qwen3 → Whisper 依次尝试' },
-  { id: 'xingchenasr-v3.2-ultra', label: '星辰 ASR V3.2 增强版', note: '中文准确率更高，免费' },
-  { id: 'xingchenasr-v3.2', label: '星辰 ASR V3.2', note: '中文识别，速度更快，免费' },
-  { id: 'Qwen3-ASR-1.7B', label: 'Qwen3 ASR 1.7B', note: '通用兜底模型' },
+  { id: 'auto', label: '自动', note: '用后台 AI 接口配置的模型，失败自动尝试 Qwen3 / Whisper' },
+  { id: 'Qwen3-ASR-1.7B', label: 'Qwen3 ASR 1.7B', note: '中文识别' },
   { id: 'whisper-large-v3-turbo', label: 'Whisper Large V3 Turbo', note: '多语种兜底' },
 ]
 

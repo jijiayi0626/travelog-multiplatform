@@ -18,7 +18,7 @@ export const UPDATE_CUSTOM_KEY = 'travelog.updateCustomBase'
 export const UPDATE_SKIPPED_KEY = 'travelog.updateSkippedVersion'
 export const UPDATE_CHANNEL_KEY = 'travelog.updateChannel'
 
-/** 加速前缀池：原来的节点一 / 节点二保留在最前，其余 73 条参与自动测速 */
+/** 加速前缀池：原来的节点一 / 节点二保留在最前，共 73 条前缀参与自动测速（另加 GitHub 直连） */
 export const APK_MIRRORS = MIRROR_PREFIXES
 const NODE_ONE = PREFERRED_PREFIXES[0]
 const NODE_TWO = PREFERRED_PREFIXES[1]

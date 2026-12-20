@@ -430,7 +430,7 @@ export interface TranscribeResult {
   base: string
 }
 
-/** 云端语音识别：上传录音，由服务端用 PearAPI（星辰 ASR 优先）转文字 */
+/** 云端语音识别：上传录音，由服务端用后台配置的 OpenAI 兼容 AI 接口转文字 */
 export async function transcribeAudio(
   audio: Blob,
   model = 'auto',
@@ -884,7 +884,13 @@ export function adminLaunchStats(days = 30): Promise<LaunchStats> {
   return adminApi(`/admin/launches?days=${days}`)
 }
 
-export function adminEnrichLaunches(): Promise<{ ok: boolean; checked: number; updated: number }> {
+export function adminEnrichLaunches(): Promise<{
+  ok: boolean
+  checked: number
+  updated: number
+  /** 本批处理完后仍未补全的旧记录数 */
+  remaining: number
+}> {
   return adminApi('/admin/launches/enrich', { method: 'POST' })
 }
 
