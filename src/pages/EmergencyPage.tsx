@@ -246,7 +246,7 @@ export function EmergencyPage() {
         </p>
       </header>
 
-      <section className="rounded-2xl border border-line bg-surface p-4">
+      <section className="panel p-4">
         <div className="flex items-center gap-1.5">
           <FirstAidKit size={16} className="text-accent" />
           <p className="text-body font-medium text-ink">{tr('紧急电话')}</p>
@@ -299,7 +299,7 @@ export function EmergencyPage() {
         </a>
       </section>
 
-      <section className="rounded-2xl border border-line bg-surface p-4">
+      <section className="panel p-4">
         <div className="flex items-center gap-1.5">
           <MapPinLine size={16} className="text-accent" />
           <p className="text-body font-medium text-ink">{tr('中国使领馆')}</p>
@@ -321,7 +321,7 @@ export function EmergencyPage() {
         </div>
       </section>
 
-      <section className="rounded-2xl border border-line bg-surface p-4">
+      <section className="panel p-4">
         <div className="flex items-center gap-1.5">
           <Copy size={16} className="text-accent" />
           <p className="text-body font-medium text-ink">{tr('常用语')}</p>
@@ -352,7 +352,7 @@ export function EmergencyPage() {
         </div>
       </section>
 
-      <section className="rounded-2xl border border-line bg-surface p-4">
+      <section className="panel p-4">
         <div className="flex items-center gap-1.5">
           <CurrencyCircleDollar size={16} className="text-accent" />
           <p className="text-body font-medium text-ink">{tr('汇率换算')}</p>
@@ -402,7 +402,7 @@ export function EmergencyPage() {
         </p>
       </section>
 
-      <section className="rounded-2xl border border-line bg-surface p-4">
+      <section className="panel p-4">
         <div className="flex items-center gap-1.5">
           <Phone size={16} className="text-accent" />
           <p className="text-body font-medium text-ink">{tr('我的紧急联系人')}</p>

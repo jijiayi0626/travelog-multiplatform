@@ -24,9 +24,12 @@ import { EmptyArt } from '../components/EmptyArt'
 
 type Mode = 'map' | 'timeline'
 
+/** 页面加载时的年份：用作「今年新增」统计的起点，避免在渲染期间调用 new Date() */
+const CURRENT_YEAR = new Date().getFullYear()
+
 function monthTitle(key: string): string {
   const [year, month] = key.split('-')
-  const currentYear = String(new Date().getFullYear())
+  const currentYear = String(CURRENT_YEAR)
   return year === currentYear ? `${Number(month)} 月` : `${year} 年 ${Number(month)} 月`
 }
 
@@ -91,7 +94,8 @@ export function FootprintsPage() {
   }, [footprints])
 
   const thisYearCount = useMemo(() => {
-    const yearStart = new Date(new Date().getFullYear(), 0, 1).getTime()
+    // 用模块级常量（页面加载时的年份）避免在渲染期间调用 new Date()，保证纯函数
+    const yearStart = new Date(CURRENT_YEAR, 0, 1).getTime()
     return footprints.filter((item) => item.visitedAt >= yearStart).length
   }, [footprints])
 

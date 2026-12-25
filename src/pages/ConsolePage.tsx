@@ -52,8 +52,8 @@ export function ConsolePage({
           <ArrowLeft size={18} />
         </IconButton>
         <div className="min-w-0">
-          <p className="text-caption uppercase tracking-[0.16em] text-ink-3">Console</p>
-          <h1 className="truncate text-title font-semibold tracking-tight text-ink">
+          <p className="page-kicker">Console</p>
+          <h1 className="mt-1 truncate text-title font-semibold tracking-tight text-ink">
             {tr('控制台')}
           </h1>
         </div>

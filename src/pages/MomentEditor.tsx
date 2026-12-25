@@ -645,6 +645,7 @@ export function MomentEditor({ tripId, momentId }: { tripId: string; momentId?: 
 
   return (
     <EditorScreen
+      kicker="Moment"
       title={momentId ? tr('编辑记录') : tr('添加记录')}
       onBack={() => nav.back()}
       onSave={save}

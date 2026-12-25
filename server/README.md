@@ -20,7 +20,7 @@ travelog-web/
 directory = "../dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/api/*"]
+run_worker_first = ["/api/*", "/runtime/*"]
 ```
 
 含义：`/api/*` 先进入 Worker 函数，其余路径由静态资源处理；找不到文件时回退到 `index.html`（适配 `#/...` 路由）。
@@ -37,9 +37,15 @@ cd server
 npx wrangler d1 create travelog
 # 把输出的 database_id 填进 wrangler.toml 的 [[d1_databases]]
 
-# 3. 创建 R2 桶（照片云端存储）
+# 3. 创建 R2 桶（照片云端存储 + 本地模型运行时）
 npx wrangler r2 bucket create travelog-photos
 # wrangler.toml 默认已绑定 PHOTOS → travelog-photos；换桶名时同步修改
+npx wrangler r2 bucket create travelog-runtime
+# 本地模型推理用的 ORT wasm 不打进 APK，首次使用时从 /runtime/ 下载；
+# 这个桶为空时 /runtime/ort-wasm-simd-threaded.jsep.wasm 会 404，需要先传一份：
+npx wrangler r2 object put travelog-runtime/ort-wasm-simd-threaded.jsep.wasm \
+  --file ../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm \
+  --content-type application/wasm --remote
 
 # 4. 建表
 npx wrangler d1 execute travelog --file=./schema.sql --remote

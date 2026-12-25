@@ -70,7 +70,7 @@ export function LocalModelPanel({ onChange }: { onChange?: () => void }) {
   const selected = LOCAL_MODELS.find((item) => item.id === prefs.modelId) || LOCAL_MODELS[0]
 
   return (
-    <section className="rounded-2xl border border-line bg-surface p-4">
+    <section className="panel p-4">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="text-body font-medium text-ink">{tr('本地 AI 小模型')}</p>

@@ -1,9 +1,4 @@
-import {
-  apiOrigin,
-  getCloudConfig,
-  saveCloudConfig,
-  type CloudConfig,
-} from './cloud'
+import { apiFetch, getCloudConfig, saveCloudConfig, type CloudConfig } from './cloud'
 import {
   applyRemoteEntities,
   clearTombstonesBefore,
@@ -75,7 +70,7 @@ const PUSH_BATCH = 150
 
 async function pushBatch(entities: SyncEntity[]): Promise<{ applied: number; skipped: number }> {
   const config = getCloudConfig()
-  const response = await fetch(`${apiOrigin()}/sync/push`, {
+  const response = await apiFetch(`/sync/push`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -169,11 +164,9 @@ async function doRunSync(pullOnly: boolean): Promise<SyncResult> {
   let pulled = 0
   let removed = 0
   for (let round = 0; round < 50; round++) {
-    const response = await fetch(
-      `${apiOrigin()}/sync/pull?cursor=${encodeURIComponent(String(cursor))}&limit=500`,
-      {
-        headers: { authorization: `Bearer ${config.token}` },
-      },
+    const response = await apiFetch(
+      `/sync/pull?cursor=${encodeURIComponent(String(cursor))}&limit=500`,
+      { headers: { authorization: `Bearer ${config.token}` } },
     )
     if (!response.ok) {
       const text = await response.text()
@@ -216,11 +209,9 @@ export async function pullOverwrite(): Promise<{ pulled: number }> {
   let cursor: string | number = 0
   const all: SyncEntity[] = []
   for (let round = 0; round < 100; round++) {
-    const response = await fetch(
-      `${apiOrigin()}/sync/pull?cursor=${encodeURIComponent(String(cursor))}&limit=1000`,
-      {
-        headers: { authorization: `Bearer ${config.token}` },
-      },
+    const response = await apiFetch(
+      `/sync/pull?cursor=${encodeURIComponent(String(cursor))}&limit=1000`,
+      { headers: { authorization: `Bearer ${config.token}` } },
     )
     if (!response.ok) {
       const text = await response.text()

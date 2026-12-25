@@ -338,13 +338,16 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
             <ArrowLeft size={18} />
           </IconButton>
         )}
-        <span className="min-w-0 truncate text-note text-ink-3">
-          {tr('我的 / 管理面板')}
-          <span className="text-ink-2"> · {session?.username}</span>
-        </span>
+        <div className="min-w-0 flex-1">
+          <p className="page-kicker">Admin</p>
+          <h1 className="truncate text-title font-semibold tracking-tight text-ink">
+            {tr('管理面板')}
+            <span className="ml-1.5 text-note font-normal text-ink-3">{session?.username}</span>
+          </h1>
+        </div>
         <button
           type="button"
-          className="press ml-auto flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-line px-2.5 text-caption text-ink-2 hover:text-ink"
+          className="press flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-caption text-ink-2 hover:text-ink"
           onClick={() => {
             saveSession(null)
             toast(tr('已退出管理面板'))
@@ -356,7 +359,7 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
         <button
           type="button"
           aria-label={tr('刷新')}
-          className="press flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line text-ink-2 hover:text-ink"
+          className="press flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-ink-2 hover:text-ink"
           onClick={() => void load()}
         >
           <ArrowClockwise size={14} />
@@ -370,7 +373,7 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
             sidebarOpen ? 'w-[164px] lg:w-[196px]' : 'w-[52px]',
           )}
         >
-          <div className="rounded-2xl border border-line bg-surface p-1.5">
+          <div className="panel p-1.5">
             <button
               type="button"
               aria-label={sidebarOpen ? tr('收起侧边栏') : tr('展开侧边栏')}
@@ -793,7 +796,7 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
                 </div>
 
                 {launchStats.daily.length > 0 ? (
-                  <div className="rounded-2xl border border-line bg-surface p-3">
+                  <div className="panel p-3">
                     <p className="text-caption text-ink-3">{tr('按天趋势')}</p>
                     <div className="mt-2 space-y-1">
                       {launchStats.daily.slice(0, 14).map((row) => (
@@ -1163,7 +1166,7 @@ function GeoTestCard({ onError }: { onError: (error: unknown) => void }) {
   }
 
   return (
-    <div className="rounded-2xl border border-line bg-surface p-3">
+    <div className="panel p-3">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <p className="text-body-sm text-ink">{tr('定位测试（到街道）')}</p>

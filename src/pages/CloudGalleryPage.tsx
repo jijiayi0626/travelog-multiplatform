@@ -248,7 +248,7 @@ export function CloudGalleryPage({ embedded = false }: { embedded?: boolean }) {
           </>
         )}
 
-        <section className="rounded-2xl border border-line bg-surface p-4">
+        <section className="panel p-4">
           <p className="text-note leading-4 text-ink-3">
             {tr('云相册直接读取 R2 里的原图；删除照片会同时清理云端文件，记录里引用它的图片将无法显示。')}
           </p>

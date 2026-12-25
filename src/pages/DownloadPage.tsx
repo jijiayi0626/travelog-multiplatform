@@ -117,12 +117,14 @@ export function DownloadPage() {
             ? 'github.com'
             : customBase.trim() || 'github.com'
 
-  const runSpeedTest = async () => {
+  const runSpeedTest = async (force = false) => {
     if (!apk || speedBusy) return
     setSpeedBusy(true)
     try {
-      const results = await measureBases(apk.url)
+      const results = await measureBases(apk.url, force)
       setSpeeds(results.slice(0, 5))
+    } catch {
+      toast(tr('测速失败，请稍后重试'))
     } finally {
       setSpeedBusy(false)
     }
@@ -189,19 +191,20 @@ export function DownloadPage() {
 
   return (
     <div className="mx-auto w-full max-w-[760px] space-y-4 pb-10">
-      <header className="flex items-center gap-2 pt-4">
-        <button
-          type="button"
-          onClick={() => nav.back()}
-          aria-label={tr('返回')}
-          className="press flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink-2 hover:bg-paper-2"
-        >
-          <ArrowLeft size={19} />
-        </button>
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate text-title font-semibold tracking-tight text-ink">
-            {tr('下载与更新')}
-          </h1>
+      <header className="page-head pt-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => nav.back()}
+            aria-label={tr('返回')}
+            className="press flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-ink-2 hover:text-ink"
+          >
+            <ArrowLeft size={19} />
+          </button>
+          <div className="min-w-0">
+            <p className="page-kicker">Download &amp; Update</p>
+            <h1 className="page-title mt-1 truncate">{tr('下载与更新')}</h1>
+          </div>
         </div>
         <div className="flex shrink-0 rounded-full border border-line bg-surface p-0.5">
           {(['stable', 'beta'] as const).map((item) => (
@@ -220,12 +223,7 @@ export function DownloadPage() {
         </div>
       </header>
 
-      <section
-        className={cn(
-          'overflow-hidden rounded-2xl border bg-surface',
-          hasNewer ? 'border-accent/45' : 'border-line',
-        )}
-      >
+      <section className={cn('card overflow-hidden', hasNewer && 'border-accent/45')}>
         <div className="p-4">
           <div className="flex items-center gap-2">
             <span
@@ -299,7 +297,7 @@ export function DownloadPage() {
         </div>
       </section>
 
-      <section className="rounded-2xl border border-line bg-surface">
+      <section className="panel">
         <div className="flex items-start justify-between gap-2 px-4 pt-3.5">
           <div className="min-w-0">
             <p className="text-body font-medium text-ink">{tr('下载线路')}</p>
@@ -311,9 +309,10 @@ export function DownloadPage() {
             type="button"
             className="chip shrink-0 px-2.5 py-1 text-caption"
             disabled={!apk || speedBusy}
-            onClick={() => void runSpeedTest()}
+            onClick={() => void runSpeedTest(true)}
           >
-            {speedBusy ? tr('测速中…') : tr('测速')}
+            <ArrowsClockwise size={12} className={speedBusy ? 'animate-spin' : undefined} />
+            {speedBusy ? tr('测速中…') : speeds.length > 0 ? tr('重新测速') : tr('测速')}
           </button>
         </div>
 
@@ -359,9 +358,14 @@ export function DownloadPage() {
             </div>
             {speeds.map((item, index) => {
               const reachable = Number.isFinite(item.ms)
+              const slowest = speeds.reduce(
+                (max, row) => (Number.isFinite(row.ms) ? Math.max(max, row.ms) : max),
+                0,
+              )
+              // 以最快的一条为 100%：延迟差越大条越短，最小保留 12%
               const width =
-                reachable && bestMs
-                  ? Math.max(10, Math.min(100, (bestMs / item.ms) * 100))
+                reachable && Number.isFinite(bestMs) && slowest > 0
+                  ? Math.max(12, 100 - ((item.ms - bestMs) / slowest) * 85)
                   : 0
               return (
                 <button
@@ -426,7 +430,7 @@ export function DownloadPage() {
         </div>
       </section>
 
-      <section className="overflow-hidden rounded-2xl border border-line bg-surface">
+      <section className="panel overflow-hidden">
         <button
           type="button"
           onClick={() => nav.navigate({ name: 'changelog' })}

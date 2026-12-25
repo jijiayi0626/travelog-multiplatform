@@ -33,7 +33,7 @@ export class ErrorBoundary extends Component<Props, State> {
     if (!this.state.error) return this.props.children
     return (
       <div className="flex min-h-[100dvh] items-center justify-center bg-paper px-5">
-        <div className="w-full max-w-sm rounded-2xl border border-line bg-surface p-6 text-center">
+        <div className="w-full max-w-sm panel p-6 text-center">
           <p className="text-body-lg font-semibold text-ink">页面出了点问题</p>
           <p className="mt-2 break-words text-body-sm leading-6 text-ink-3">
             {this.state.error.message || '未知错误'}

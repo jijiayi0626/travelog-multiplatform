@@ -16,6 +16,7 @@ import {
 } from '@phosphor-icons/react'
 import { useNav, useI18n, useRefresh, useToast } from '../lib/app-context'
 import {
+  apiOrigin,
   checkHealth,
   clearCloudConfig,
   getAccountMe,
@@ -28,6 +29,7 @@ import {
   registerCloud,
   saveAccountCredentials,
   saveCloudConfig,
+  subscribeApiServer,
   type AccountInfo,
   type AuthConfig,
   type HealthInfo,
@@ -61,6 +63,7 @@ export function SyncPage({ mode, embedded = false }: { mode?: 'login' | 'registe
 
   const [config, setConfig] = useState(() => getCloudConfig())
   const [baseUrl, setBaseUrl] = useState(config.baseUrl)
+  const [serverNow, setServerNow] = useState(() => apiOrigin())
   const [health, setHealth] = useState<HealthInfo | null>(null)
   const [busy, setBusy] = useState<
     'health' | 'register' | 'login' | 'sync' | 'restore' | 'redeem' | 'credentials' | null
@@ -93,6 +96,9 @@ export function SyncPage({ mode, embedded = false }: { mode?: 'login' | 'registe
   useEffect(() => {
     if (mode) setAuthMode(mode)
   }, [mode])
+
+  // 官方 Worker 在主域名 / 备用域名间自动切换后，同步更新显示的服务器地址
+  useEffect(() => subscribeApiServer(() => setServerNow(apiOrigin())), [])
 
   const signedIn = Boolean(config.token)
   const hasCredentials = Boolean(account?.username || config.username)
@@ -827,7 +833,7 @@ export function SyncPage({ mode, embedded = false }: { mode?: 'login' | 'registe
             <span className="min-w-0 flex-1">
               <span className="block text-body font-medium text-ink">{tr('服务器与接口')}</span>
               <span className="mt-0.5 block truncate text-caption text-ink-3">
-                {baseUrl.trim() || tr('使用当前站点同源的 /api')}
+                {baseUrl.trim() || serverNow}
               </span>
             </span>
             <CaretDown
@@ -837,7 +843,12 @@ export function SyncPage({ mode, embedded = false }: { mode?: 'login' | 'registe
           </button>
           {showAdvanced ? (
             <div className="space-y-4 border-t border-line p-5">
-              <Field label={tr('API 地址')} hint={tr('留空则使用当前站点同源的 /api')}>
+              <Field
+                label={tr('API 地址')}
+                hint={tr('留空自动用官方服务器（主域名不通会切备用域名）{server}', {
+                  server: serverNow ? ` · ${serverNow}` : '',
+                })}
+              >
                 <input
                   type="url"
                   inputMode="url"
@@ -886,7 +897,7 @@ export function SyncPage({ mode, embedded = false }: { mode?: 'login' | 'registe
           ) : null}
         </section>
 
-        <section className="rounded-2xl border border-line bg-surface p-4">
+        <section className="panel p-4">
           <p className="text-note leading-4 text-ink-3">
             {tr('同步在本地优先的前提下工作：写入先落本机，联网后自动推送。冲突按 updatedAt 较新者胜出，删除会以墓碑记录推送，不会在下次拉取时被复活。')}
           </p>

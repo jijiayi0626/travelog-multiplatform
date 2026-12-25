@@ -347,7 +347,7 @@ export function TripCollab({ tripId, tripTitle = '' }: { tripId: string; tripTit
               const myOptionId = poll.options.find((option) => option.votes.includes(meId))?.id
               const mine = poll.createdBy === meId
               return (
-                <div key={poll.id} className="rounded-2xl border border-line bg-surface p-3.5">
+                <div key={poll.id} className="panel p-3.5">
                   <div className="flex items-start justify-between gap-2">
                     <p className="min-w-0 text-body font-medium leading-5 text-ink">{poll.question}</p>
                     <div className="flex shrink-0 items-center gap-1">

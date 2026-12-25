@@ -140,7 +140,7 @@ export function UpdatePrompt() {
           className="fade-in absolute inset-0 bg-[#0b0b0a]/40 backdrop-blur-[2px]"
         />
         <div
-          className="fade-in relative w-full max-w-[344px] overflow-hidden rounded-2xl border border-line bg-surface p-4"
+          className="fade-in relative w-full max-w-[344px] overflow-hidden panel p-4"
           style={{ boxShadow: 'var(--shadow-float)' }}
         >
           <div className="flex items-start gap-2.5">

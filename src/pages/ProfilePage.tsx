@@ -481,9 +481,10 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean }) {
 
   // 开启后每 2 秒刷新一次诊断信息，方便确认到底卡在定位还是匹配
   useEffect(() => {
-    setCheckinStatus(getAutoCheckinStatus())
     if (!autoCheckin.enabled) return
-    const timer = window.setInterval(() => setCheckinStatus(getAutoCheckinStatus()), 2000)
+    const tick = () => setCheckinStatus(getAutoCheckinStatus())
+    tick()
+    const timer = window.setInterval(tick, 2000)
     return () => window.clearInterval(timer)
   }, [autoCheckin.enabled])
 
@@ -1735,7 +1736,7 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean }) {
         </button>
 
         {guestTools ? (
-          <section className="overflow-hidden rounded-2xl border border-line bg-surface">
+          <section className="overflow-hidden panel">
             {settingsSearch}
             {visibleGroups
               .filter((group) => group.key !== 'sync' && group.key !== 'security')
@@ -1869,7 +1870,7 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean }) {
         </button>
       ) : null}
 
-      <section className="overflow-hidden rounded-2xl border border-line bg-surface">
+      <section className="overflow-hidden panel">
         {settingsSearch}
         {visibleGroups.map((group) => (
           <Fragment key={group.key}>{group.node}</Fragment>

@@ -85,16 +85,112 @@ export function isSignedIn(): boolean {
 /** 原生包没有同源服务器，未配置时回退到官方 Worker，避免一装好就同步不了 */
 const DEFAULT_NATIVE_SERVER = 'https://travelog.mr-jijiayi.workers.dev'
 
+/**
+ * 官方 Worker 的备用域名（Cloudflare「路由」里绑定到同一个 travelog Worker）。
+ * 主域名连不上时（网络被墙、workers.dev 被 DNS 污染等）自动切到备用域名，成功后短期记住它，
+ * 免得每个请求都先等主域名超时。
+ */
+const FALLBACK_SERVER = 'https://travelog-api.inumc.dpdns.org'
+const API_SERVER_KEY = 'travelog.apiServer'
+const API_SERVER_TTL = 30 * 60_000
+
 function isNativeApp(): boolean {
   const capacitor = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } })
     .Capacitor
   return Boolean(capacitor?.isNativePlatform?.())
 }
 
+/** 用户在「云同步」里手动填的服务器地址（为空表示用官方 Worker / 同源 API） */
+function customServer(): string {
+  return getCloudConfig().baseUrl.trim().replace(/\/$/, '')
+}
+
+/** 官方 Worker 的域名候选：主域名优先，备用域名兜底 */
+const OFFICIAL_SERVERS = [DEFAULT_NATIVE_SERVER, FALLBACK_SERVER]
+
+function readPreferredServer(): string {
+  try {
+    const raw = localStorage.getItem(API_SERVER_KEY)
+    if (!raw) return ''
+    const parsed = JSON.parse(raw) as { url?: string; at?: number }
+    if (!parsed?.url || !OFFICIAL_SERVERS.includes(parsed.url)) return ''
+    if (Date.now() - Number(parsed.at) > API_SERVER_TTL) return ''
+    return parsed.url
+  } catch {
+    return ''
+  }
+}
+
+function rememberServer(url: string): void {
+  // 已经是当前首选就不用重复写入，也避免无谓地通知订阅者
+  if (readPreferredServer() === url) return
+  try {
+    localStorage.setItem(API_SERVER_KEY, JSON.stringify({ url, at: Date.now() }))
+  } catch {
+    /* 隐私模式忽略 */
+  }
+  if (apiChangedListeners.size === 0) return
+  for (const listener of apiChangedListeners) listener()
+}
+
+const apiChangedListeners = new Set<() => void>()
+
+/** 订阅「当前线路切换」：用于同步状态栏等 UI 重新读取当前服务器 */
+export function subscribeApiServer(listener: () => void): () => void {
+  apiChangedListeners.add(listener)
+  return () => {
+    apiChangedListeners.delete(listener)
+  }
+}
+
+/**
+ * 某一请求该走的官方 Worker 域名列表（按优先顺序）：
+ * 手动配置了自定义地址时只有它自己；否则主域名 + 备用域名（上次成功的排前）。
+ */
+export function serverCandidates(): string[] {
+  if (customServer()) return []
+  return officialServers()
+}
+
+/** 官方 Worker 的域名候选：主域名优先，备用域名兜底（不受手动自定义服务器影响） */
+function officialServers(): string[] {
+  const preferred = readPreferredServer()
+  if (preferred === FALLBACK_SERVER) return [FALLBACK_SERVER, DEFAULT_NATIVE_SERVER]
+  return OFFICIAL_SERVERS
+}
+
+/** 当前用于展示/拼接链接的官方域名（不包含手动配置的自定义地址） */
+export function activeServer(): string {
+  return serverCandidates()[0] || DEFAULT_NATIVE_SERVER
+}
+
+/** 某个请求是否是「连不上」（值得换域名重试）：网络错误或 5xx/52x 网关错误 */
+function isRetriableStatus(status: number): boolean {
+  return status >= 500
+}
+
+/**
+ * 一次 API 请求可以尝试的基址（按优先顺序）：
+ * - 手动配置了自定义地址：只有它自己；
+ * - 原生 App：官方主域名 / 备用域名（上次成功的排前）；
+ * - 网页端：当前站点同源优先，同源不通时再试官方主域名 / 备用域名兜底。
+ */
+function apiCandidates(): string[] {
+  const base = customServer()
+  if (base) return [`${base}/api`]
+  const official = serverCandidates().map((server) => `${server}/api`)
+  if (typeof window !== 'undefined' && !isNativeApp() && window.location.protocol.startsWith('http')) {
+    const same = `${window.location.origin}/api`
+    return [same, ...official.filter((item) => item !== same)]
+  }
+  if (typeof window !== 'undefined' && isNativeApp()) return official
+  return ['http://127.0.0.1:8787/api']
+}
+
 export function apiOrigin(): string {
-  const base = getCloudConfig().baseUrl.trim().replace(/\/$/, '')
+  const base = customServer()
   if (base) return `${base}/api`
-  if (typeof window !== 'undefined' && isNativeApp()) return `${DEFAULT_NATIVE_SERVER}/api`
+  if (typeof window !== 'undefined' && isNativeApp()) return `${activeServer()}/api`
   if (typeof window !== 'undefined' && window.location.protocol.startsWith('http')) {
     return `${window.location.origin}/api`
   }
@@ -103,13 +199,13 @@ export function apiOrigin(): string {
 
 /** 分享链接要指向网页版：原生包里的 location 是 capacitor://，别人打不开 */
 export function shareBaseUrl(): string {
-  const base = getCloudConfig().baseUrl.trim().replace(/\/$/, '')
+  const base = customServer()
   if (base) return `${base}/`
-  if (typeof window !== 'undefined' && isNativeApp()) return `${DEFAULT_NATIVE_SERVER}/`
+  if (typeof window !== 'undefined' && isNativeApp()) return `${activeServer()}/`
   if (typeof window !== 'undefined' && window.location.protocol.startsWith('http')) {
     return `${window.location.origin}${window.location.pathname.replace(/[^/]*$/, '')}`
   }
-  return `${DEFAULT_NATIVE_SERVER}/`
+  return `${activeServer()}/`
 }
 
 export class ApiError extends Error {
@@ -123,36 +219,25 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(
+/** 单个地址的请求：带超时、解析响应并统一抛 ApiError */
+async function requestOnce<T>(
   path: string,
-  options: {
-    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
-    body?: unknown
-    auth?: boolean
-    token?: string
-    timeoutMs?: number
-  } = {},
+  base: string,
+  init: { method: string; headers: Record<string, string>; body?: BodyInit },
+  timeoutMs: number,
 ): Promise<T> {
-  const config = getCloudConfig()
   const controller = new AbortController()
-  const timeout = window.setTimeout(() => controller.abort(), options.timeoutMs ?? 20000)
-
+  const timeout = window.setTimeout(() => controller.abort(), timeoutMs)
   try {
-    const bearer = options.token ?? (options.auth === false ? '' : config.token)
-    const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData
-    const response = await fetch(`${apiOrigin()}${path}`, {
-      method: options.method ?? 'GET',
-      headers: {
-        ...(isForm ? {} : { 'content-type': 'application/json' }),
-        ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
-      },
-      body: options.body
-        ? isForm
-          ? (options.body as FormData)
-          : JSON.stringify(options.body)
-        : undefined,
-      signal: controller.signal,
-    })
+    let response: Response
+    try {
+      response = await fetch(`${base}${path}`, { ...init, signal: controller.signal })
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        throw new ApiError('请求超时，检查网络或服务器地址', 0)
+      }
+      throw new ApiError('无法连接服务器', 0)
+    }
     const text = await response.text()
     let payload: (T & { error?: string; code?: string }) | null = null
     if (text) {
@@ -176,15 +261,105 @@ export async function api<T>(
       )
     }
     return data as T
-  } catch (error) {
-    if (error instanceof ApiError) throw error
-    if (error instanceof DOMException && error.name === 'AbortError') {
-      throw new ApiError('请求超时，检查网络或服务器地址', 0)
-    }
-    throw new ApiError('无法连接服务器', 0)
   } finally {
     window.clearTimeout(timeout)
   }
+}
+
+/**
+ * 官方 Worker 的 API 请求：主域名连不上（网络错误 / 5xx）时自动换备用域名重试，
+ * 并把「能用的那个域名」记下来，后续请求优先走它。
+ */
+export async function api<T>(
+  path: string,
+  options: {
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+    body?: unknown
+    auth?: boolean
+    token?: string
+    timeoutMs?: number
+  } = {},
+): Promise<T> {
+  const config = getCloudConfig()
+  const bearer = options.token ?? (options.auth === false ? '' : config.token)
+  const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData
+  const init: { method: string; headers: Record<string, string>; body?: BodyInit } = {
+    method: options.method ?? 'GET',
+    headers: {
+      ...(isForm ? {} : { 'content-type': 'application/json' }),
+      ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
+    },
+    body: options.body
+      ? isForm
+        ? (options.body as FormData)
+        : JSON.stringify(options.body)
+      : undefined,
+  }
+  const timeoutMs = options.timeoutMs ?? 20000
+
+  const targets = apiCandidates()
+  const officialTargets = serverCandidates().map((server) => `${server}/api`)
+  let lastError: unknown = null
+  for (let index = 0; index < targets.length; index++) {
+    const target = targets[index]
+    try {
+      const data = await requestOnce<T>(path, target, init, timeoutMs)
+      // 官方域名命中后记住它（下次优先用这个域名）；同源 / 自定义地址不参与记忆
+      if (officialTargets.includes(target) && officialTargets[0] !== target) {
+        rememberServer(target.replace(/\/api$/, ''))
+      }
+      return data
+    } catch (error) {
+      lastError = error
+      const status = error instanceof ApiError ? error.status : 0
+      const retriable = status === 0 || isRetriableStatus(status)
+      const hasNext = index < targets.length - 1
+      // 业务错误（4xx）不换域名重试，免得把鉴权失败当成网络问题
+      if (!hasNext || !retriable) throw error
+    }
+  }
+  throw lastError instanceof Error ? lastError : new ApiError('无法连接服务器', 0)
+}
+
+/**
+ * 直接用 fetch 的 API 调用（同步推送/拉取这类需要自己读响应体的场景）：
+ * 与 api() 一样在主域名 / 备用域名之间自动切换并记住可用域名。
+ * 返回的 Response 直接交给调用方；只有网络层错误或 5xx 才会换域名重试。
+ */
+export async function apiFetch(
+  path: string,
+  init: RequestInit = {},
+  timeoutMs = 20000,
+): Promise<Response> {
+  const targets = apiCandidates()
+  const officialTargets = serverCandidates().map((server) => `${server}/api`)
+
+  let lastError: unknown = null
+  for (let index = 0; index < targets.length; index++) {
+    const target = targets[index]
+    const controller = new AbortController()
+    const timeout = window.setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      const response = await fetch(`${target}${path}`, { ...init, signal: controller.signal })
+      if (response.ok || !isRetriableStatus(response.status) || index === targets.length - 1) {
+        if (officialTargets.includes(target) && officialTargets[0] !== target) {
+          rememberServer(target.replace(/\/api$/, ''))
+        }
+        return response
+      }
+      // 5xx：读完/丢掉响应体，换下一个域名
+      lastError = new ApiError(`请求失败（${response.status}）`, response.status)
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        lastError = new ApiError('请求超时，检查网络或服务器地址', 0)
+      } else {
+        lastError = new ApiError('无法连接服务器', 0)
+      }
+    } finally {
+      window.clearTimeout(timeout)
+    }
+  }
+  throw lastError instanceof Error ? lastError : new ApiError('无法连接服务器', 0)
 }
 
 export interface HealthInfo {
@@ -492,13 +667,9 @@ export async function getLatestAppRelease(): Promise<AppRelease> {
   try {
     return await api<AppRelease>('/app/latest', { timeoutMs: 15000 })
   } catch (error) {
-    // 自建服务器版本较旧、没有该接口时，回退到官方 Worker 查询
-    if (apiOrigin() === `${DEFAULT_NATIVE_SERVER}/api`) throw error
-    const response = await fetch(`${DEFAULT_NATIVE_SERVER}/api/app/latest`, {
-      headers: { accept: 'application/json' },
-    })
-    if (!response.ok) throw error
-    return (await response.json()) as AppRelease
+    // 自建服务器版本较旧、没有该接口时，改向官方 Worker 查询（主域名不通会自动换备用域名）
+    if (!customServer()) throw error
+    return await officialFetch<AppRelease>('/app/latest', error)
   }
 }
 
@@ -507,13 +678,29 @@ export async function getAppReleases(): Promise<AppRelease[]> {
   try {
     return await api<AppRelease[]>('/app/releases', { timeoutMs: 15000 })
   } catch (error) {
-    if (apiOrigin() === `${DEFAULT_NATIVE_SERVER}/api`) throw error
-    const response = await fetch(`${DEFAULT_NATIVE_SERVER}/api/app/releases`, {
-      headers: { accept: 'application/json' },
-    })
-    if (!response.ok) throw error
-    return (await response.json()) as AppRelease[]
+    if (!customServer()) throw error
+    return await officialFetch<AppRelease[]>('/app/releases', error)
   }
+}
+
+/** 往官方 Worker 的域名逐个尝试一个只读接口（换域名时沿用前一个失败原因） */
+async function officialFetch<T>(path: string, previousError: unknown): Promise<T> {
+  let lastError = previousError
+  for (const server of officialServers()) {
+    try {
+      return await requestOnce<T>(
+        path,
+        `${server}/api`,
+        { method: 'GET', headers: { accept: 'application/json' } },
+        15000,
+      )
+    } catch (error) {
+      lastError = error
+      const status = error instanceof ApiError ? error.status : 0
+      if (status !== 0 && !isRetriableStatus(status)) break
+    }
+  }
+  throw lastError
 }
 
 /* ---------------- 照片（R2） ---------------- */

@@ -1153,7 +1153,7 @@ export function TripDetailPage({ tripId, tab }: { tripId: string; tab: TabKey })
                   added > 0 ? tr('已添加 {n} 项', { n: added }) : tr('模板内容已在清单里'),
                 )
               }}
-              className="press w-full rounded-2xl border border-line bg-surface p-3 text-left"
+              className="press w-full panel p-3 text-left"
             >
               <span className="block text-body font-medium text-ink">{tr(item.label)}</span>
               <span className="mt-0.5 block truncate text-note text-ink-3">{item.items.join(' · ')}</span>
@@ -1582,7 +1582,7 @@ function PlanTab({
                 setTemplateOpen(false)
                 onTemplate(item.key)
               }}
-              className="press w-full rounded-2xl border border-line bg-surface p-3 text-left"
+              className="press w-full panel p-3 text-left"
             >
               <span className="flex items-center justify-between gap-2">
                 <span className="text-body font-medium text-ink">{tr(item.label)}</span>
@@ -1922,7 +1922,7 @@ function LedgerTab({
       ) : null}
 
       {settlement ? (
-        <section className="space-y-2.5 rounded-2xl border border-line bg-surface p-3.5">
+        <section className="space-y-2.5 panel p-3.5">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-note font-semibold tracking-tight text-ink">{tr('同行分摊')}</h3>
             <span className="text-caption text-ink-3">
@@ -2214,7 +2214,7 @@ function MembersTab({
         </div>
       )}
 
-      <div className="rounded-2xl border border-line bg-surface p-3.5">
+      <div className="panel p-3.5">
         <p className="flex items-center gap-2 text-note font-medium text-ink">
           <Avatar name={tr('云端')} size={22} />
           {tr('多人共享这段旅程')}

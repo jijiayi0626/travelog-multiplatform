@@ -176,7 +176,7 @@ export function AboutPage() {
         </button>
       </section>
 
-      <section className="overflow-hidden rounded-2xl border border-line bg-surface">
+      <section className="overflow-hidden panel">
         <SettingRow
           icon={<DownloadSimple size={17} />}
           title={tr('下载与更新')}
@@ -251,7 +251,7 @@ export function AboutPage() {
       </section>
 
       {devMode ? (
-        <section className="overflow-hidden rounded-2xl border border-line bg-surface">
+        <section className="overflow-hidden panel">
           <SettingRow
             icon={<Wrench size={17} />}
             title={tr('管理面板')}

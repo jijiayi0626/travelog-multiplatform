@@ -247,7 +247,7 @@ export function ChangelogPage() {
       ) : null}
 
       {latest ? (
-        <section className="overflow-hidden rounded-2xl border border-line bg-surface">
+        <section className="overflow-hidden panel">
           <div className="flex items-center gap-2.5 px-4 pt-4">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
               <Sparkle size={16} weight="fill" />
@@ -280,7 +280,7 @@ export function ChangelogPage() {
             return (
               <details
                 key={section.key || section.version}
-                className="group overflow-hidden rounded-2xl border border-line bg-surface"
+                className="group overflow-hidden panel"
               >
                 <summary className="press flex cursor-pointer list-none items-center gap-2 px-4 py-3.5 [&::-webkit-details-marker]:hidden">
                   <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-paper-2 text-ink-2">

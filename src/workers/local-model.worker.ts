@@ -12,7 +12,8 @@ type LoadMessage = {
   dtype: LocalModelOption['dtype']
   host: string
   path: string
-  runtimeUrl: string
+  /** 自建运行时地址候选（主域名 + 备用域名），按顺序尝试 */
+  runtimeUrls: string[]
 }
 
 type GenerateMessage = {
@@ -111,12 +112,13 @@ async function loadModel(message: LoadMessage) {
         const wasm = backends.onnx.wasm
         wasm.numThreads = 1
         // ORT 1.22 的 wasmPaths 是 { wasm, mjs }，不是文件名映射
-        wasm.wasmPaths = { wasm: message.runtimeUrl }
+        const runtimeUrls = message.runtimeUrls || []
+        wasm.wasmPaths = { wasm: runtimeUrls[0] || '' }
         const binary = await loadWasmBinary([
           // 国内优先：魔搭镜像的 npm 文件服务，按版本固定
           `https://registry.npmmirror.com/onnxruntime-web/${ORT_WASM_VERSION}/files/dist/${RUNTIME_WASM_FILE}`,
-          // 自建 R2
-          message.runtimeUrl,
+          // 自建 R2（主域名 + 备用域名，谁通用谁）
+          ...runtimeUrls,
           // 海外兜底
           `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_WASM_VERSION}/dist/${RUNTIME_WASM_FILE}`,
         ])

@@ -277,7 +277,7 @@ export function PassportPage() {
             </div>
           </div>
 
-          <section className="rounded-2xl border border-line bg-surface p-4">
+          <section className="panel p-4">
             <div className="flex items-center gap-1.5">
               <Trophy size={15} className="text-accent" />
               <p className="text-body font-medium text-ink">{tr('旅行徽章')}</p>
@@ -338,7 +338,7 @@ export function PassportPage() {
           </section>
 
           {expandedStamp ? (
-            <section className="rounded-2xl border border-line bg-surface p-4">
+            <section className="panel p-4">
               <div className="flex items-baseline justify-between gap-2">
                 <p className="min-w-0 truncate text-body font-medium text-ink">
                   {expandedStamp.city}

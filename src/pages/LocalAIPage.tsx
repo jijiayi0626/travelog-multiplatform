@@ -215,13 +215,14 @@ export function LocalAIPage() {
               cancelLocalModel()
               nav.back()
             }}
-            className="press mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line text-ink-2 hover:text-ink"
+            className="press mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-ink-2 hover:text-ink"
             aria-label={tr('返回')}
           >
             <ArrowLeft size={16} />
           </button>
           <div className="min-w-0">
-            <h1 className="flex items-center gap-2 text-title font-semibold tracking-tight text-ink">
+            <p className="page-kicker">Local AI</p>
+            <h1 className="mt-1 flex items-center gap-2 text-title font-semibold tracking-tight text-ink">
               <Brain size={20} className="text-accent" />
               {tr('本地 AI')}
             </h1>
@@ -236,14 +237,14 @@ export function LocalAIPage() {
         <button
           type="button"
           onClick={reset}
-          className="press flex h-9 shrink-0 items-center gap-1 rounded-full border border-line px-2.5 text-caption text-ink-3 hover:text-ink"
+          className="press flex h-9 shrink-0 items-center gap-1 rounded-full border border-line bg-surface px-2.5 text-caption text-ink-3 hover:text-ink"
         >
           <Trash size={12} />
           {tr('清空')}
         </button>
       </div>
 
-      <section className="mt-3 flex items-center gap-2 rounded-2xl border border-line bg-surface px-3 py-2.5">
+      <section className="panel mt-3 flex items-center gap-2 px-3 py-2.5">
         <Cpu size={15} className="shrink-0 text-accent" />
         <span className="min-w-0 flex-1 truncate text-body-sm text-ink">
           {tr('本地小模型')}

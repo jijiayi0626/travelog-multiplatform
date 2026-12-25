@@ -214,7 +214,7 @@ export function MonthlyPage() {
         </div>
       ) : null}
 
-      <section className="flex items-center justify-between rounded-2xl border border-line bg-surface px-2 py-2.5">
+      <section className="flex items-center justify-between panel px-2 py-2.5">
         <button
           type="button"
           aria-label={tr('上个月')}
@@ -281,7 +281,7 @@ export function MonthlyPage() {
             />
           ) : (
             <>
-              <section className="rounded-2xl border border-line bg-surface p-4">
+              <section className="panel p-4">
                 <div className="flex items-center gap-1.5">
                   <MapPin size={15} className="text-accent" />
                   <p className="text-body font-medium text-ink">{tr('到过的城市')}</p>
@@ -302,7 +302,7 @@ export function MonthlyPage() {
                 )}
               </section>
 
-              <section className="rounded-2xl border border-line bg-surface p-4">
+              <section className="panel p-4">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-1.5">
                     <Wallet size={15} className="text-accent" />
@@ -342,7 +342,7 @@ export function MonthlyPage() {
                 )}
               </section>
 
-              <section className="rounded-2xl border border-line bg-surface p-4">
+              <section className="panel p-4">
                 <div className="flex items-center gap-1.5">
                   <Images size={15} className="text-accent" />
                   <p className="text-body font-medium text-ink">{tr('本月片段')}</p>

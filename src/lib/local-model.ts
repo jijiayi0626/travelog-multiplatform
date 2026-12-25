@@ -67,8 +67,17 @@ export interface ModelPrefs {
 
 const PREFS_KEY = 'travelog.localModelPrefs'
 const DOWNLOADED_KEY = 'travelog.localModelDownloaded'
-const RUNTIME_WASM_URL =
-  'https://travelog.mr-jijiayi.workers.dev/runtime/ort-wasm-simd-threaded.jsep.wasm'
+/**
+ * 本地模型推理运行时（ORT wasm）的候选地址：官方 Worker 主域名 + 备用域名。
+ * Worker 只接受固定文件名，下载失败会在 Worker 里自动换下一个源。
+ */
+const OFFICIAL_SERVERS = [
+  'https://travelog.mr-jijiayi.workers.dev',
+  'https://travelog-api.inumc.dpdns.org',
+]
+function runtimeWasmUrls(): string[] {
+  return OFFICIAL_SERVERS.map((server) => `${server}/runtime/ort-wasm-simd-threaded.jsep.wasm`)
+}
 const DEFAULT_PREFS: ModelPrefs = {
   modelId: 'qwen3-0.6b',
   source: 'modelscope',
@@ -257,7 +266,7 @@ export async function loadLocalModel(
       dtype: option.dtype,
       host: source.host,
       path: source.path,
-      runtimeUrl: RUNTIME_WASM_URL,
+      runtimeUrls: runtimeWasmUrls(),
     },
     onProgress,
     LOAD_TIMEOUT_MS,

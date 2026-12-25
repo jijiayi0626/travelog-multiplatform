@@ -164,6 +164,7 @@ export function TripEditor({ id, template }: { id?: string; template?: TripTempl
 
   return (
     <EditorScreen
+      kicker="Trip"
       title={id ? tr('编辑旅行') : tr('新建旅行')}
       onBack={() => nav.back()}
       onSave={save}
@@ -356,7 +357,7 @@ export function TripEditor({ id, template }: { id?: string; template?: TripTempl
       </FormBlock>
 
       {!id && template && template !== 'blank' ? (
-        <div className="rounded-2xl border border-line bg-surface p-3.5">
+        <div className="panel p-3.5">
           <p className="text-note font-medium text-ink">{tr('已选择模板')}</p>
           <p className="mt-1 text-note leading-4 text-ink-3">
             {tr('保存后会自动排入「{name}」的日程与打包清单，之后都能单独修改。', {

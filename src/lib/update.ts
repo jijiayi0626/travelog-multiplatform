@@ -168,13 +168,19 @@ function toSpeed(item: MirrorSource): MirrorSpeed {
   return { base: item.prefix, label: item.label, host: item.host, ms: item.ms }
 }
 
-/** 同时探测全部线路（含 GitHub 直连），按响应时间返回，供下载页展示与手动选择 */
-export async function measureBases(apkUrl: string): Promise<MirrorSpeed[]> {
+/** 同时探测全部线路（含 GitHub 直连），按响应时间返回，供下载页展示与手动选择；force=true 强制重新测速 */
+export async function measureBases(
+  apkUrl: string,
+  force = false,
+): Promise<MirrorSpeed[]> {
   if (!apkUrl) return [toSpeed(DIRECT_SOURCE)]
-  return (await rankMirrors(apkUrl)).map(toSpeed)
+  return (await rankMirrors(apkUrl, undefined, { force })).map(toSpeed)
 }
 
-/** 自动模式：测速后选响应最快的一条（直连也在候选里） */
+/**
+ * 自动模式：测速后选响应最快的一条（直连也在候选里）。
+ * 测速缓存 10 分钟，同一次「下载」与「测速」看到的结果一致；用户点「重新测速」才强制重测。
+ */
 export async function pickFastestBase(apkUrl: string): Promise<DownloadBase> {
   if (!apkUrl) return { base: DIRECT_SOURCE.prefix, label: DIRECT_SOURCE.label, ms: -1 }
   const results = await rankMirrors(apkUrl)

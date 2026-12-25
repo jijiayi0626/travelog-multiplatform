@@ -193,6 +193,7 @@ export function FootprintEditor() {
 
   return (
     <EditorScreen
+      kicker="Footprint"
       title={tr('地点打卡')}
       onBack={() => nav.back()}
       onSave={save}
@@ -214,7 +215,7 @@ export function FootprintEditor() {
             }}
           />
         </Field>
-        <div className="space-y-2 rounded-2xl border border-line bg-surface p-3">
+        <div className="space-y-2 panel p-3">
           <p className="text-note font-medium text-ink">{tr('搜索附近的地点')}</p>
           <p className="text-caption leading-4 text-ink-3">
             {latitude === 0 && longitude === 0
@@ -347,7 +348,7 @@ export function FootprintEditor() {
           </div>
         ) : null}
         {pickedCity && pickedCity.districts.length > 0 ? (
-          <div className="space-y-1.5 rounded-2xl border border-line bg-surface p-2.5">
+          <div className="space-y-1.5 panel p-2.5">
             <p className="text-caption text-ink-3">
               {tr('选择区县（可选，会填到地点名称与坐标）')}
             </p>

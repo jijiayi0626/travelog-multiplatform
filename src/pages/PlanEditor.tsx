@@ -148,6 +148,7 @@ export function PlanEditor({
 
   return (
     <EditorScreen
+      kicker="Plan"
       title={planId ? tr('编辑计划') : tr('添加计划')}
       onBack={() => nav.back()}
       onSave={save}

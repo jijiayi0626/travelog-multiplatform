@@ -462,7 +462,7 @@ export function TripsPage() {
                 setTemplateOpen(false)
                 nav.navigate({ name: 'tripEditor', template: item.value })
               }}
-              className="press flex w-full items-center gap-3 rounded-2xl border border-line bg-surface p-3 text-left"
+              className="press flex w-full items-center gap-3 panel p-3 text-left"
             >
               <span className={cn('h-12 w-12 shrink-0 rounded-xl', `cover-${item.cover}`)} aria-hidden="true" />
               <span className="min-w-0 flex-1">
@@ -535,7 +535,7 @@ export function TripsPage() {
                 setSelectedDay(null)
                 nav.navigate({ name: 'trip', id: trip.id, tab: 'plan' })
               }}
-              className="press flex w-full items-center gap-3 rounded-2xl border border-line bg-surface p-3 text-left"
+              className="press flex w-full items-center gap-3 panel p-3 text-left"
             >
               <span className={cn('h-10 w-10 shrink-0 rounded-xl', `cover-${trip.cover}`)} />
               <span className="min-w-0 flex-1">

@@ -282,7 +282,7 @@ export function ChecklistRow({
 }) {
   const { tr } = useI18n()
   return (
-    <div className="group flex items-center gap-3 rounded-2xl border border-line bg-surface px-3 py-2.5">
+    <div className="group flex items-center gap-3 panel px-3 py-2.5">
       <button
         type="button"
         aria-label={item.done ? tr('标记为未完成') : tr('标记为完成')}
@@ -421,7 +421,7 @@ export function FootprintRow({
 export function MemberRow({ member, onRemove }: { member: Member; onRemove?: () => void }) {
   const { tr } = useI18n()
   return (
-    <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-3 py-2.5">
+    <div className="flex items-center gap-3 panel px-3 py-2.5">
       <Avatar name={member.name} size={38} />
       <div className="min-w-0 flex-1">
         <p className="truncate text-body font-medium text-ink">{member.name}</p>

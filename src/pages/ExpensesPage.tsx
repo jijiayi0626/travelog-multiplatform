@@ -289,7 +289,7 @@ export function ExpensesPage() {
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-line bg-surface p-4">
+              <div className="panel p-4">
                 <p className="text-note leading-4 text-ink-3">
                   多币种按固定离线汇率折算：1 JPY ≈ ¥0.048，1 USD ≈ ¥7.2。
                   只用于本地统计，不参与真实结算。

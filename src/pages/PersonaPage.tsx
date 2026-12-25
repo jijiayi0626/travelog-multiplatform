@@ -173,7 +173,7 @@ export function PersonaPage() {
             ) : null}
           </section>
 
-          <section className="rounded-2xl border border-line bg-surface p-4">
+          <section className="panel p-4">
             <div className="flex items-center gap-1.5">
               <Compass size={15} className="text-accent" />
               <p className="text-body font-medium text-ink">{tr('旅行特质')}</p>
@@ -196,7 +196,7 @@ export function PersonaPage() {
             </div>
           </section>
 
-          <section className="rounded-2xl border border-line bg-surface p-4">
+          <section className="panel p-4">
             <p className="text-body font-medium text-ink">{tr('旅记里的你')}</p>
             <p className="mt-2 text-body-sm leading-6 text-ink-2">{persona.summary}</p>
             <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">

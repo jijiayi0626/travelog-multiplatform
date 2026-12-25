@@ -339,7 +339,7 @@ export function OcrModelPage() {
 
       <LocalModelPanel />
 
-      <section className="rounded-2xl border border-line bg-surface p-4">
+      <section className="panel p-4">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
             <p className="text-body font-medium text-ink">{tr('小票识别模型')}</p>
@@ -405,7 +405,7 @@ export function OcrModelPage() {
         </p>
       </section>
 
-      <section ref={voiceSectionRef} className="rounded-2xl border border-line bg-surface p-4">
+      <section ref={voiceSectionRef} className="panel p-4">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
             <p className="text-body font-medium text-ink">{tr('离线语音模型')}</p>
@@ -503,7 +503,7 @@ export function OcrModelPage() {
         </p>
       </section>
 
-      <section className="rounded-2xl border border-line bg-surface p-4">
+      <section className="panel p-4">
         <div className="min-w-0">
           <p className="text-body font-medium text-ink">{tr('语音诊断')}</p>
           <p className="mt-0.5 text-caption leading-5 text-ink-3">

@@ -297,7 +297,7 @@ export function AIJobHub() {
             </header>
 
             <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain px-4 py-4">
-              <div className="rounded-2xl border border-line bg-surface p-3">
+              <div className="panel p-3">
                 <div className="flex items-center justify-between gap-2">
                   <p className="flex items-center gap-1.5 text-body-sm font-medium text-ink">
                     <Sparkle size={14} weight="fill" className="text-accent" />
@@ -590,7 +590,7 @@ export function AIJobHub() {
       {!open ? (
         <div className="pointer-events-none fixed right-3 top-[calc(env(safe-area-inset-top)+10px)] z-[48] lg:right-4 lg:top-4">
           {latestUnread ? (
-            <div className="fade-in pointer-events-auto w-[min(340px,calc(100vw-24px))] rounded-2xl border border-line bg-surface p-3.5 shadow-[var(--shadow-float)]">
+            <div className="fade-in pointer-events-auto w-[min(340px,calc(100vw-24px))] panel p-3.5 shadow-[var(--shadow-float)]">
               <div className="flex items-start gap-2.5">
                 <span
                   className={cn(

@@ -488,6 +488,7 @@ export function ExpenseEditor({ tripId, expenseId }: { tripId: string; expenseId
 
   return (
     <EditorScreen
+      kicker="Ledger"
       title={expenseId ? tr('编辑账目') : tr('记一笔')}
       onBack={() => nav.back()}
       onSave={save}
