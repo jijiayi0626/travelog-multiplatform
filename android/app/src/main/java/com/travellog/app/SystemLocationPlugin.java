@@ -385,17 +385,20 @@ public class SystemLocationPlugin extends Plugin {
         for (int i = 0; i < total; i++) {
             boolean isUsed = status.usedInFix(i);
             if (isUsed) used++;
-            int type = status.getConstellationType(i);
             int group = 7;
-            switch (type) {
-                case GnssStatus.TYPE_BEIDOU: group = 0; break;
-                case GnssStatus.TYPE_GPS: group = 1; break;
-                case GnssStatus.TYPE_GALILEO: group = 2; break;
-                case GnssStatus.TYPE_GLONASS: group = 3; break;
-                case GnssStatus.TYPE_QZSS: group = 4; break;
-                case GnssStatus.TYPE_SBAS: group = 5; break;
-                case GnssStatus.TYPE_IRNSS: group = 6; break;
-                default: group = 7; break;
+            // getConstellationType 需 API 26+；常量数值为公开固定协议值：GPS=1 SBAS=2 GLONASS=3 QZSS=4 BEIDOU=5 GALILEO=6 IRNSS=7
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                int type = status.getConstellationType(i);
+                switch (type) {
+                    case 5: group = 0; break;
+                    case 1: group = 1; break;
+                    case 6: group = 2; break;
+                    case 3: group = 3; break;
+                    case 4: group = 4; break;
+                    case 2: group = 5; break;
+                    case 7: group = 6; break;
+                    default: group = 7; break;
+                }
             }
             vis[group]++;
             if (isUsed) inUse[group]++;
