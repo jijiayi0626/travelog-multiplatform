@@ -2935,10 +2935,18 @@ function normalizeOsmAddress(address = {}, displayName = '') {
     address.quarter ||
     ''
   const neighbourhood = address.quarter || address.neighbourhood || ''
+  const township =
+    address.township ||
+    address.suburb ||
+    address.quarter ||
+    neighbourhood ||
+    ''
   return {
     city,
     district,
     street,
+    township,
+    houseNumber: address.house_number || '',
     neighbourhood,
     province: address.state || address.province || address.region || '',
     country: address.country || '',
@@ -3021,12 +3029,21 @@ async function photonReverse(lat, lon) {
     if (!feature) return null
     const p = feature.properties || {}
     const street = [p.street, p.housenumber].filter(Boolean).join(' ').trim() || p.name || ''
+    const road = String(p.street || '').trim()
+    const houseNumber = String(p.housenumber || '').trim()
     const district = p.district || p.locality || p.suburb || ''
     const city = p.city || p.town || p.village || ''
     const province = p.state || p.county || ''
     const country = p.country || ''
     const countryCode = String(p.countrycode || '').toUpperCase()
+    const locality = String(p.locality || p.suburb || '').trim()
+    // township 表示行政街道/镇：优先 locality/suburb（与 district 不同名时），否则退回 name 或 district
+    const townshipCandidate = locality && locality !== district && locality !== city ? locality : ''
+    const township = townshipCandidate || (p.type === 'district' || /(街道|镇|乡)$/.test(String(p.name || '')) ? String(p.name || '') : '') || district
     const parts = [province, city, district, street]
+      .map((value) => String(value || '').trim())
+      .filter((value, index, list) => value && list.indexOf(value) === index)
+    const fullParts = [country, province, city, district, township, street, p.name]
       .map((value) => String(value || '').trim())
       .filter((value, index, list) => value && list.indexOf(value) === index)
     return {
@@ -3038,7 +3055,11 @@ async function photonReverse(lat, lon) {
       province,
       city,
       district,
+      township,
+      road,
+      houseNumber,
       street,
+      fullAddress: fullParts.join(countryCode === 'CN' ? '' : ', '),
       areaLabel: parts.join(' · '),
       latitude: lat,
       longitude: lon,
@@ -3072,7 +3093,7 @@ async function nominatimReverse(lat, lon, base) {
     const data = await response.json()
     const address = data.address || {}
     const normalized = normalizeOsmAddress(address, data.display_name || '')
-    const { city, district, street, province, country, countryCode } = normalized
+    const { city, district, street, township, houseNumber, province, country, countryCode } = normalized
     const name =
       data.name ||
       address.tourism ||
@@ -3088,6 +3109,9 @@ async function nominatimReverse(lat, lon, base) {
     const parts = [province, city, district, street]
       .map((value) => String(value || '').trim())
       .filter((value, index, list) => value && list.indexOf(value) === index)
+    const fullParts = [country, province, city, district, township, street, houseNumber, name]
+      .map((value) => String(value || '').trim())
+      .filter((value, index, list) => value && list.indexOf(value) === index)
     return {
       found: Boolean(name || district || city),
       name,
@@ -3097,7 +3121,11 @@ async function nominatimReverse(lat, lon, base) {
       province,
       city,
       district,
-      street,
+      township,
+      road: street,
+      houseNumber,
+      street: houseNumber && !street.includes(houseNumber) ? `${street} ${houseNumber}`.trim() : street,
+      fullAddress: fullParts.join(countryCode === 'CN' ? '' : ', '),
       areaLabel: parts.join(' · '),
       latitude: Number(data.lat) || lat,
       longitude: Number(data.lon) || lon,
@@ -3529,14 +3557,16 @@ async function handleRuntimeAsset(request, env) {
   }
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers })
   const name = new URL(request.url).pathname.replace(/^\/runtime\//, '')
-  if (name !== 'ort-wasm-simd-threaded.jsep.wasm') {
+  const isWasm = name === 'ort-wasm-simd-threaded.jsep.wasm'
+  const isGeoJson = name === 'geo/manifest.json' || /^geo\/city\/\d{6}\.json$/.test(name)
+  if (!isWasm && !isGeoJson) {
     return new Response('Not Found', { status: 404, headers })
   }
   if (!env.RUNTIME) return new Response('运行时存储未配置', { status: 503, headers })
   const object = await env.RUNTIME.get(name)
   if (!object) return new Response('Not Found', { status: 404, headers })
   const responseHeaders = new Headers(headers)
-  responseHeaders.set('content-type', 'application/wasm')
+  responseHeaders.set('content-type', isGeoJson ? 'application/json; charset=utf-8' : 'application/wasm')
   responseHeaders.set('etag', object.httpEtag)
   responseHeaders.set('cache-control', 'public, max-age=31536000, immutable')
   responseHeaders.set('accept-ranges', 'bytes')

@@ -14,6 +14,7 @@ import type {
   Poll,
   Profile,
   SearchResult,
+  Track,
   Trip,
   TripTemplate,
   TripView,
@@ -721,10 +722,11 @@ export async function listFootprints(): Promise<Footprint[]> {
 }
 
 export async function saveFootprint(item: Footprint): Promise<Footprint> {
-  const next: Footprint = { ...item }
+  const now = Date.now()
+  const next: Footprint = { ...item, updatedAt: now }
   if (!next.id) {
     next.id = uid()
-    next.createdAt = Date.now()
+    next.createdAt = now
   }
   await putOne('footprints', next)
   return next
@@ -732,6 +734,34 @@ export async function saveFootprint(item: Footprint): Promise<Footprint> {
 
 export async function deleteFootprint(id: string): Promise<void> {
   await trackedDelete('footprints', id)
+}
+
+export async function deleteFootprints(ids: string[]): Promise<void> {
+  for (const id of ids) await trackedDelete('footprints', id)
+}
+
+/* ---------------- 轨迹 ---------------- */
+
+export async function listTracks(): Promise<Track[]> {
+  const all = await getAll<Track>('tracks')
+  return all.sort((a, b) => b.startedAt - a.startedAt)
+}
+
+export async function getTrack(id: string): Promise<Track | undefined> {
+  return getOne<Track>('tracks', id)
+}
+
+export async function saveTrack(item: Track): Promise<Track> {
+  const now = Date.now()
+  const next: Track = { ...item, updatedAt: now }
+  if (!next.id) next.id = uid()
+  if (!next.createdAt) next.createdAt = now
+  await putOne('tracks', next)
+  return next
+}
+
+export async function deleteTrack(id: string): Promise<void> {
+  await trackedDelete('tracks', id)
 }
 
 /* ---------------- 旅伴 ---------------- */
@@ -1126,18 +1156,20 @@ interface BackupPayload {
   expenses: Expense[]
   checklist: ChecklistItem[]
   footprints: Footprint[]
+  tracks?: Track[]
   members: Member[]
   plans?: Plan[]
   profile?: Profile
 }
 
 export async function exportAll(): Promise<string> {
-  const [trips, moments, expenses, checklist, footprints, members, plans, profile] = await Promise.all([
+  const [trips, moments, expenses, checklist, footprints, tracks, members, plans, profile] = await Promise.all([
     getAll<Trip>('trips'),
     getAll<Moment>('moments'),
     getAll<Expense>('expenses'),
     getAll<ChecklistItem>('checklist'),
     getAll<Footprint>('footprints'),
+    getAll<Track>('tracks'),
     getAll<Member>('members'),
     getAll<Plan>('plans'),
     getProfile(),
@@ -1151,6 +1183,7 @@ export async function exportAll(): Promise<string> {
     expenses,
     checklist,
     footprints,
+    tracks,
     members,
     plans,
     profile,
@@ -1164,6 +1197,7 @@ export interface ImportSummary {
   expenses: number
   checklist: number
   footprints: number
+  tracks: number
   plans: number
 }
 
@@ -1178,6 +1212,7 @@ export async function importAll(json: string): Promise<ImportSummary> {
     clearStore('expenses'),
     clearStore('checklist'),
     clearStore('footprints'),
+    clearStore('tracks'),
     clearStore('members'),
     clearStore('plans'),
   ])
@@ -1187,6 +1222,7 @@ export async function importAll(json: string): Promise<ImportSummary> {
     expenses: 0,
     checklist: 0,
     footprints: 0,
+    tracks: 0,
     plans: 0,
   }
   for (const row of parsed.trips ?? []) {
@@ -1209,6 +1245,12 @@ export async function importAll(json: string): Promise<ImportSummary> {
     await putOne('footprints', row)
     summary.footprints++
   }
+  for (const row of parsed.tracks ?? []) {
+    if (row && Array.isArray(row.points) && row.points.length >= 2) {
+      await putOne('tracks', row)
+      summary.tracks++
+    }
+  }
   for (const row of parsed.members ?? []) {
     await putOne('members', row)
   }
@@ -1224,11 +1266,25 @@ export async function importAll(json: string): Promise<ImportSummary> {
 
 export async function resetAll(): Promise<void> {
   await Promise.all(
-    (['trips', 'moments', 'expenses', 'checklist', 'footprints', 'members', 'plans', 'profile'] as const).map(
+    (['trips', 'moments', 'expenses', 'checklist', 'footprints', 'tracks', 'members', 'plans', 'profile'] as const).map(
       (store) => clearStore(store),
     ),
   )
   await seedIfNeeded(true)
+}
+
+/** 清空轨迹数据（含云端同步删除） */
+export async function clearAllTracks(): Promise<void> {
+  const all = await getAll<{ id: string }>('tracks')
+  for (const row of all) await tomb('tracks', row.id)
+  await clearStore('tracks')
+}
+
+/** 清空全部足迹数据（含云端同步删除） */
+export async function clearAllFootprints(): Promise<void> {
+  const all = await getAll<{ id: string }>('footprints')
+  for (const row of all) await tomb('footprints', row.id)
+  await clearStore('footprints')
 }
 
 export type { TripTemplate }
@@ -1241,6 +1297,7 @@ export const SYNC_KINDS = [
   'expenses',
   'checklist',
   'footprints',
+  'tracks',
   'members',
   'plans',
   'comments',

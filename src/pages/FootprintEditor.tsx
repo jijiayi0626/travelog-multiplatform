@@ -178,6 +178,12 @@ export function FootprintEditor() {
         note: note.trim(),
         visitedAt: todayStart(),
         createdAt: 0,
+        source: 'manual',
+        country: geo?.country || undefined,
+        countryCode: geo?.countryCode || undefined,
+        province: geo?.province || undefined,
+        district: geo?.district || undefined,
+        township: geo?.township || undefined,
       })
       bump()
       toast(tr('已记录足迹'))

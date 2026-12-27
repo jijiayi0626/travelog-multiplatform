@@ -207,6 +207,23 @@ export function MonthlyPage() {
         </button>
       </header>
 
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className="chip px-3 py-1.5 text-caption"
+          onClick={() => nav.navigate({ name: 'footprintReport' })}
+        >
+          {tr('足迹报告（周报 / 月报）')}
+        </button>
+        <button
+          type="button"
+          className="chip px-3 py-1.5 text-caption"
+          onClick={() => nav.navigate({ name: 'footprints', tab: 'cities' })}
+        >
+          {tr('城市卡片墙')}
+        </button>
+      </div>
+
       {!loading ? (
         <div className="space-y-1.5">
           <p className="text-caption font-medium tracking-wide text-ink-3">{tr('长图模板')}</p>

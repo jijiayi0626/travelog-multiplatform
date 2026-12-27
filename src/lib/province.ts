@@ -1,6 +1,7 @@
 import type { Footprint } from './types'
 import { PROVINCES, projectLngLat, type ProvinceShape } from './chinaGeo'
 import {
+  CHINA_CITIES,
   citiesOfProvince,
   locateCity,
   type CityPoint,
@@ -160,14 +161,42 @@ const CITY_TO_PROVINCE: Record<string, string> = {
   澳门: '澳门',
 }
 
-/** 先用坐标，再用城市名兜底 */
+/** 先用坐标，再用已存省份与城市名兜底 */
 export function provinceOfFootprint(footprint: Footprint): ProvinceShape | undefined {
+  const code = (footprint.countryCode || '').trim().toUpperCase()
+  if (code && code !== 'CN' && code !== 'TW' && code !== 'HK' && code !== 'MO') return undefined
   const byPoint = locateProvince(footprint.latitude, footprint.longitude)
   if (byPoint) return byPoint
-  const key = (footprint.city || footprint.placeName || '').trim()
-  const short = CITY_TO_PROVINCE[key]
+
+  const provText = (footprint.province || '').trim()
+  if (provText) {
+    const hit = PROVINCES.find(
+      (item) =>
+        item.name === provText ||
+        item.short === provText ||
+        item.name === provText.replace(/(特别行政区|自治区|省|市)$/g, '') + '省' ||
+        (provText === '北京市' || provText === '上海市' || provText === '天津市' || provText === '重庆市'
+          ? item.short === provText.slice(0, 2)
+          : false),
+    )
+    if (hit) return hit
+  }
+
+  const rawKey = (footprint.city || footprint.placeName || '').trim()
+  const stripped = rawKey.replace(/(特别行政区|自治州|地区|市|区|县|盟)$/g, '')
+  const short =
+    CITY_TO_PROVINCE[rawKey] ||
+    CITY_TO_PROVINCE[stripped] ||
+    citiesProvinceShort(rawKey, stripped)
   if (!short) return undefined
   return PROVINCES.find((item) => item.short === short)
+}
+
+function citiesProvinceShort(rawKey: string, stripped: string): string | undefined {
+  const hit = CHINA_CITIES.find(
+    (item) => item.name === rawKey || item.short === rawKey || item.short === stripped,
+  )
+  return hit?.province
 }
 
 /* ---------------- 聚合 ---------------- */
@@ -228,8 +257,12 @@ export function summarizeVisits(footprints: Footprint[]): {
       }
       continue
     }
+    const code = (footprint.countryCode || '').trim().toUpperCase()
+    const overseasByMeta =
+      (code && code !== 'CN' && code !== 'TW' && code !== 'HK' && code !== 'MO') ||
+      Boolean(footprint.country && !/^(中国|China|中国大陆|香港|澳门|台湾)/.test(footprint.country))
     const hasCoord = footprint.latitude !== 0 || footprint.longitude !== 0
-    if (hasCoord) {
+    if (overseasByMeta || (hasCoord && (footprint.longitude < 72 || footprint.longitude > 136 || footprint.latitude < 3 || footprint.latitude > 54))) {
       overseas.push(footprint)
     } else {
       unknown.push(footprint)
@@ -244,20 +277,50 @@ export function locateCityOf(
   footprint: Footprint,
   provinceShort?: string,
 ): { city?: CityPoint; district?: DistrictPoint; distanceKm?: number } | undefined {
-  const hit = locateCity(footprint.latitude, footprint.longitude, provinceShort)
-  if (hit) return hit
+  const code = (footprint.countryCode || '').trim().toUpperCase()
+  const isOverseas = Boolean(code && code !== 'CN' && code !== 'TW' && code !== 'HK' && code !== 'MO')
+  const pool = provinceShort ? citiesOfProvince(provinceShort) : CHINA_CITIES
+  const key = (footprint.city || '').trim()
+  const normalized = key.replace(/(特别行政区|自治州|地区|市|盟)$/g, '')
 
-  const key = (footprint.city || footprint.placeName || '').trim()
-  if (!key || !provinceShort) return undefined
-  const normalized = key.replace(/市$|区$|县$|镇$|街道$/g, '')
-  const pool = citiesOfProvince(provinceShort)
+  // 1. 已存区县字段优先（避免照片或反查已给出精确区县却被最近中心点覆盖）
+  const districtText = (footprint.district || '').trim()
+  if (districtText && !isOverseas) {
+    for (const city of pool) {
+      const district = city.districts.find(
+        (item) => item.name === districtText || item.name.replace(/区|县|市$/, '') === districtText,
+      )
+      if (district) return { city, district }
+    }
+  }
+
+  // 2. 城市文本精确匹配（规范名或短名）
+  if (key && !isOverseas) {
+    const city =
+      pool.find((item) => item.name === key || item.short === key) ??
+      pool.find((item) => normalized.length >= 2 && item.short === normalized)
+    if (city) return { city, distanceKm: 0 }
+  }
+
+  // 3. 坐标最近中心点（带 120km 上限，境外足迹不参与中国城市距离匹配）
+  if (!isOverseas) {
+    const hit = locateCity(footprint.latitude, footprint.longitude, provinceShort, 120)
+    if (hit) return hit
+  }
+
+  // 4. 宽松名称兜底（placeName 里含城市名等）
+  const fallbackKey = (key || footprint.placeName || '').trim()
+  if (!fallbackKey || isOverseas) return undefined
+  const norm2 = fallbackKey.replace(/市$|区$|县$|镇$|街道$/g, '')
   const city =
-    pool.find((item) => item.short === normalized) ??
-    pool.find((item) => item.name.startsWith(normalized)) ??
-    pool.find((item) => item.districts.some((d) => d.name.startsWith(normalized)))
+    pool.find((item) => item.short === norm2) ??
+    (norm2.length >= 2 ? pool.find((item) => item.name.startsWith(norm2)) : undefined) ??
+    (norm2.length >= 2
+      ? pool.find((item) => item.districts.some((d) => d.name.startsWith(norm2)))
+      : undefined)
   if (!city) return undefined
   const district = city.districts.find(
-    (item) => item.name === key || item.name.startsWith(normalized),
+    (item) => item.name === fallbackKey || (norm2.length >= 2 && item.name.startsWith(norm2)),
   )
   return { city, district }
 }

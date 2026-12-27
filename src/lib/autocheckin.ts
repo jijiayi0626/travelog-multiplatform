@@ -2,6 +2,8 @@ import { listFootprints, listTrips, saveFootprint } from './repo'
 import { tripStatusOf } from './utils'
 import { CHINA_CITIES } from './chinaCities'
 import { reverseGeocode } from './cloud'
+import { canonicalCountryCode } from './worldGeo'
+import { canonicalCityName, normalizeCityKey } from './footprint-stats'
 import {
   clearNativeWatch,
   getBestFix,
@@ -65,7 +67,6 @@ type FootprintLite = {
 
 let watchId: number | null = null
 let nativeWatchId: string | null = null
-let lastHit: { key: string; at: number } | null = null
 let cache: { at: number; footprints: FootprintLite[]; tripId: string } | null = null
 
 async function loadCache(): Promise<{ footprints: FootprintLite[]; tripId: string }> {
@@ -107,27 +108,6 @@ function nearestCity(
     }
   }
   return best
-}
-
-/** 城市名归一化：去掉行政级别后缀，便于「杭州」「杭州市」互相比较 */
-function normalizeCityKey(name: string): string {
-  return String(name || '')
-    .trim()
-    .replace(/(特别行政区|自治州|地区|市|区|县|盟|州)$/g, '')
-}
-
-/** 把反查结果对齐到本地城市库里的规范名称（如「杭州」→「杭州市」） */
-function canonicalCityName(raw: string, fallback: string): string {
-  const name = String(raw || '').trim()
-  if (!name) return fallback
-  const key = normalizeCityKey(name)
-  const hit = CHINA_CITIES.find(
-    (item) =>
-      item.name === name ||
-      item.short === name ||
-      (key.length > 0 && normalizeCityKey(item.name) === key),
-  )
-  return hit ? hit.name : name
 }
 
 const UNLOCKED_CITIES_KEY = 'travelog.unlockedCities'
@@ -173,11 +153,54 @@ function unlockIfNewCity(cityName: string, province: string, footprints: Footpri
   }
 }
 
-function cooled(key: string, cooldownMs: number): boolean {
-  const now = Date.now()
-  if (lastHit && lastHit.key === key && now - lastHit.at < cooldownMs) return false
-  lastHit = { key, at: now }
-  return true
+const COOLDOWN_KEY = 'travelog.autocheckin.cooldowns'
+
+function readCooldownMap(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(COOLDOWN_KEY)
+    const parsed: unknown = raw ? JSON.parse(raw) : {}
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const out: Record<string, number> = {}
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === 'number' && Number.isFinite(v)) out[k] = v
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+/** 只读判断是否在冷却期（不在检查时写入时间戳，避免没打卡成功却被冷却） */
+function isInCooldown(key: string, cooldownMs: number): boolean {
+  const map = readCooldownMap()
+  const at = map[key]
+  if (!at) return false
+  return Date.now() - at < cooldownMs
+}
+
+/** 打卡写入成功后持久化冷却时间，重启后依然生效，支持 A→B→A 场景下对 A 的冷却 */
+function markCooldown(key: string, cooldownMs: number): void {
+  try {
+    const map = readCooldownMap()
+    const now = Date.now()
+    const keepMs = Math.max(cooldownMs * 2, 7 * 24 * 60 * 60 * 1000)
+    for (const [k, at] of Object.entries(map)) {
+      if (now - at > keepMs) delete map[k]
+    }
+    map[key] = now
+    localStorage.setItem(COOLDOWN_KEY, JSON.stringify(map))
+  } catch {
+    /* 存储不可用时忽略 */
+  }
+}
+
+interface RecordExtra {
+  country?: string
+  countryCode?: string
+  province?: string
+  district?: string
+  township?: string
+  adcode?: string
 }
 
 async function record(
@@ -186,6 +209,7 @@ async function record(
   fix: Fix,
   tripId: string,
   note: string,
+  extra: RecordExtra = {},
 ): Promise<void> {
   const now = Date.now()
   await saveFootprint({
@@ -198,6 +222,8 @@ async function record(
     note,
     visitedAt: now,
     createdAt: now,
+    source: 'auto',
+    ...extra,
   })
   cache = null
 }
@@ -241,6 +267,21 @@ async function handleFix(
   status.latitude = fix.latitude
   status.longitude = fix.longitude
 
+  // 1. 常驻地排除：在家/公司等设置范围内不自动打卡
+  if (
+    settings.homeLat !== undefined &&
+    settings.homeLng !== undefined &&
+    Number.isFinite(settings.homeLat) &&
+    Number.isFinite(settings.homeLng)
+  ) {
+    const homeDistance = distanceMeters(fix.latitude, fix.longitude, settings.homeLat, settings.homeLng)
+    if (homeDistance <= (settings.homeRadius ?? 500)) {
+      status.lastMatch = `常驻地范围内（约 ${Math.round(homeDistance)} 米）`
+      noteEvent('位于常驻地附近，已跳过自动打卡')
+      return
+    }
+  }
+
   const { footprints, tripId } = await loadCache()
 
   let nearest: { item: FootprintLite; distance: number } | null = null
@@ -251,47 +292,72 @@ async function handleFix(
   const known = nearest && nearest.distance <= settings.radius ? nearest : null
 
   const city = nearestCity(fix.latitude, fix.longitude)
-  if (!city) {
-    status.lastMatch = '未匹配到城市'
-    noteEvent('未匹配到城市')
-    return
-  }
+  const localCityName = city?.city || ''
+  const localKey = localCityName ? `city:${normalizeCityKey(localCityName)}` : ''
 
-  // 没有命中已知地点时保留原有 50 公里距离限制
-  if (!known && city.distance > 50000) {
-    status.lastMatch = `城市：${city.city}（${(city.distance / 1000).toFixed(1)} 公里）`
-    noteEvent('最近城市超过 50 公里，不打卡')
-    return
-  }
-
-  // 用反查结果确认所属城市；取不到城市时退回「城市附近」兜底
-  let cityName = city.city
-  let province = city.province
-  let placeName = `${city.short}附近`
-  try {
-    const info = await reverseGeocode(fix.latitude, fix.longitude, 6000)
-    if (info.province) province = info.province
-    if (info.city) {
-      cityName = canonicalCityName(info.city, city.city)
-      placeName = cityName
-    }
-  } catch {
-    // 网络或服务不可用时静默退回「城市附近」
-  }
-
-  status.lastMatch = known
-    ? `地点：${known.item.placeName}（${Math.round(known.distance)} 米）· 城市：${cityName}`
-    : `城市：${cityName}（${(city.distance / 1000).toFixed(1)} 公里）`
-
-  const key = `city:${normalizeCityKey(cityName)}`
-  if (!cooled(key, settings.cooldownMs)) {
+  // 2. 网络反查前先查本地冷却：冷却中不白打接口
+  if (localKey && !known && isInCooldown(localKey, settings.cooldownMs)) {
+    status.lastMatch = `城市：${localCityName}（冷却中）`
     noteEvent('该城市已打卡，冷却中')
     return
   }
 
-  await record(placeName, cityName, fix, tripId, known ? '自动打卡' : '自动打卡（城市）')
+  if (!known && (!city || city.distance > 50000)) {
+    // 超出国内最近城市 50 公里时，先尝试反查（可能是境外旅行），失败再放弃
+    status.lastMatch = city ? `城市：${city.city}（${(city.distance / 1000).toFixed(1)} 公里）` : '未匹配到城市'
+  }
+
+  // 3. 反查补全城市、区县、行政街镇与国家信息
+  let cityName = localCityName
+  let province = city?.province || ''
+  let district = ''
+  let township = ''
+  let country = ''
+  let countryCode = ''
+  let adcode = ''
+  let placeName = localCityName ? `${localCityName}附近` : ''
+  try {
+    const info = await reverseGeocode(fix.latitude, fix.longitude, 6000)
+    if (info.province) province = info.province
+    if (info.district) district = info.district
+    if (info.township) township = info.township
+    if (info.country) country = info.country
+    if (info.countryCode) countryCode = canonicalCountryCode(info.countryCode)
+    if (info.city) {
+      cityName = countryCode === 'CN' || !countryCode ? canonicalCityName(info.city, cityName) : info.city
+      placeName = township || cityName
+    }
+  } catch {
+    // 网络或服务不可用时静默退回本地兜底
+  }
+
+  const overseas = Boolean(countryCode && countryCode !== 'CN')
+  if (!overseas && !known && (!city || city.distance > 50000) && !cityName) {
+    noteEvent('最近城市超过 50 公里，不打卡')
+    return
+  }
+  if (!cityName) {
+    cityName = township || district || '未知城市'
+    placeName = placeName || cityName
+  }
+
+  const key = `city:${normalizeCityKey(cityName)}`
+  if (isInCooldown(key, settings.cooldownMs)) {
+    noteEvent('该城市已打卡，冷却中')
+    return
+  }
+
+  await record(placeName || cityName, cityName, fix, tripId, known ? '自动打卡' : '自动打卡（城市）', {
+    country: country || (overseas ? undefined : '中国'),
+    countryCode: countryCode || 'CN',
+    province: province || undefined,
+    district: district || undefined,
+    township: township || undefined,
+    adcode: adcode || undefined,
+  })
+  markCooldown(key, settings.cooldownMs)
   noteEvent(`已打卡：${cityName}`)
-  listener?.({ type: 'checked', place: cityName, distance: known ? known.distance : city.distance })
+  listener?.({ type: 'checked', place: cityName, distance: known ? known.distance : city?.distance ?? 0 })
   unlockIfNewCity(cityName, province, footprints)
 }
 
@@ -340,6 +406,7 @@ export function startAutoCheckin(listener?: (event: AutoCheckinEvent) => void): 
       nativeWatchId = await watchNativeFix(
         (fix) => runFix(fix, settings, listener),
         (message) => reportPositionError(message, listener),
+        { minTimeMs: 20000, minDistanceM: 30 },
       )
       if (!nativeWatchId) noteEvent('无法启动原生定位')
     })()
@@ -381,7 +448,6 @@ export function stopAutoCheckin(): void {
     nativeWatchId = null
   }
   cache = null
-  lastHit = null
 }
 
 export function isAutoCheckinRunning(): boolean {

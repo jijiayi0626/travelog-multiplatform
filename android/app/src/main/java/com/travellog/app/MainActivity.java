@@ -11,6 +11,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SystemLocationPlugin.class);
         // 注册基于 RecognizerIntent 的兼容语音通道
         registerPlugin(LegacySpeechPlugin.class);
+        // 注册轨迹前台记录插件
+        registerPlugin(TrackRecorderPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

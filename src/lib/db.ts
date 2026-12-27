@@ -1,5 +1,5 @@
 const DB_NAME = 'travelog'
-const DB_VERSION = 5
+const DB_VERSION = 6
 
 export type StoreName =
   | 'trips'
@@ -7,6 +7,8 @@ export type StoreName =
   | 'expenses'
   | 'checklist'
   | 'footprints'
+  | 'tracks'
+  | 'geoCache'
   | 'members'
   | 'plans'
   | 'comments'
@@ -22,6 +24,8 @@ const STORES: StoreName[] = [
   'expenses',
   'checklist',
   'footprints',
+  'tracks',
+  'geoCache',
   'members',
   'plans',
   'comments',

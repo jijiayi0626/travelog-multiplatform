@@ -1078,6 +1078,25 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean }) {
           >
             {geoTestBusy ? '定位中…' : '测试当前街道'}
           </button>
+          <button
+            type="button"
+            className="chip px-2.5 py-1 text-caption"
+            onClick={() => nav.navigate({ name: 'positionFix' })}
+          >
+            定位与位置诊断
+          </button>
+          {autoCheckin.homeLat != null ? (
+            <button
+              type="button"
+              className="chip px-2.5 py-1 text-caption text-ink-3"
+              onClick={() => {
+                const next = setAutoCheckinSettings({ homeLat: undefined, homeLng: undefined })
+                setAutoCheckin(next)
+              }}
+            >
+              清除常驻地
+            </button>
+          ) : null}
         </div>
         {geoTestResult ? (
           <p className="rounded-lg bg-paper-2/70 px-2.5 py-2 text-caption leading-5 text-ink-2">

@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core'
+import { wgs84ToGcj02 } from './coords'
 
 /**
  * 高德地图跳转封装。
@@ -30,16 +31,23 @@ function placeName(name: string): string {
   return encodeURIComponent(name.trim() || '目的地')
 }
 
-/* ---------------- 跳转字符串 ---------------- */
-
-/** 在地图上标注一个地点（HTTPS 回退链接） */
-export function amapMarker(lat: number, lng: number, name: string): string {
-  return `https://uri.amap.com/marker?position=${lng},${lat}&name=${placeName(name)}&src=${SRC}&coordinate=gaode&callnative=1`
+/** 高德 URI 的 coordinate=gaode 与 dev=0 均要求 GCJ-02：调用方传入 WGS-84，这里统一转换 */
+function gcj(lat: number, lng: number): [number, number] {
+  return wgs84ToGcj02(lng, lat).reverse() as [number, number]
 }
 
-/** 以汽车模式导航到某个地点（HTTPS 回退链接） */
+/* ---------------- 跳转字符串 ---------------- */
+
+/** 在地图上标注一个地点（HTTPS 回退链接），入参为 WGS-84 */
+export function amapMarker(lat: number, lng: number, name: string): string {
+  const [gLat, gLng] = gcj(lat, lng)
+  return `https://uri.amap.com/marker?position=${gLng.toFixed(6)},${gLat.toFixed(6)}&name=${placeName(name)}&src=${SRC}&coordinate=gaode&callnative=1`
+}
+
+/** 以汽车模式导航到某个地点（HTTPS 回退链接），入参为 WGS-84 */
 export function amapNav(lat: number, lng: number, name: string): string {
-  return `https://uri.amap.com/navigation?to=${lng},${lat},${placeName(name)}&mode=car&src=${SRC}&coordinate=gaode&callnative=1`
+  const [gLat, gLng] = gcj(lat, lng)
+  return `https://uri.amap.com/navigation?to=${gLng.toFixed(6)},${gLat.toFixed(6)},${placeName(name)}&mode=car&src=${SRC}&coordinate=gaode&callnative=1`
 }
 
 /** 用关键词搜索地点（适合只有文字、没有经纬度的地点） */
@@ -50,19 +58,23 @@ export function amapSearch(keyword: string): string {
 /* ---------------- scheme ---------------- */
 
 function androidNavi(lat: number, lng: number, name: string): string {
-  return `androidamap://navi?sourceApplication=${SRC}&poiname=${placeName(name)}&lat=${lat}&lon=${lng}&dev=0&style=2`
+  const [gLat, gLng] = gcj(lat, lng)
+  return `androidamap://navi?sourceApplication=${SRC}&poiname=${placeName(name)}&lat=${gLat.toFixed(6)}&lon=${gLng.toFixed(6)}&dev=0&style=2`
 }
 
 function androidViewMap(lat: number, lng: number, name: string): string {
-  return `androidamap://viewMap?sourceApplication=${SRC}&poiname=${placeName(name)}&lat=${lat}&lon=${lng}&dev=0`
+  const [gLat, gLng] = gcj(lat, lng)
+  return `androidamap://viewMap?sourceApplication=${SRC}&poiname=${placeName(name)}&lat=${gLat.toFixed(6)}&lon=${gLng.toFixed(6)}&dev=0`
 }
 
 function harmonyNavi(lat: number, lng: number, name: string): string {
-  return `amapuri://navi?sourceApplication=${SRC}&poiname=${placeName(name)}&lat=${lat}&lon=${lng}&dev=0&style=2`
+  const [gLat, gLng] = gcj(lat, lng)
+  return `amapuri://navi?sourceApplication=${SRC}&poiname=${placeName(name)}&lat=${gLat.toFixed(6)}&lon=${gLng.toFixed(6)}&dev=0&style=2`
 }
 
 function harmonyViewMap(lat: number, lng: number, name: string): string {
-  return `amapuri://viewMap?sourceApplication=${SRC}&poiname=${placeName(name)}&lat=${lat}&lon=${lng}&dev=0`
+  const [gLat, gLng] = gcj(lat, lng)
+  return `amapuri://viewMap?sourceApplication=${SRC}&poiname=${placeName(name)}&lat=${gLat.toFixed(6)}&lon=${gLng.toFixed(6)}&dev=0`
 }
 
 function androidKeyword(keyword: string): string {
@@ -173,17 +185,19 @@ export function openAmapSearch(keyword: string): void {
 
 /** 百度地图地点页（不直接进入导航） */
 export function openBaiduMarker(lat: number, lng: number, name: string): void {
+  const [gLat, gLng] = gcj(lat, lng)
   const title = placeName(name)
-  const https = `https://api.map.baidu.com/marker?location=${lat},${lng}&title=${title}&content=${title}&output=html&src=${SRC}`
-  const scheme = `baidumap://map/marker?location=${lat},${lng}&title=${title}&content=${title}&coord_type=gcj02&src=${SRC}`
+  const https = `https://api.map.baidu.com/marker?location=${gLat.toFixed(6)},${gLng.toFixed(6)}&title=${title}&content=${title}&output=html&src=${SRC}`
+  const scheme = `baidumap://map/marker?location=${gLat.toFixed(6)},${gLng.toFixed(6)}&title=${title}&content=${title}&coord_type=gcj02&src=${SRC}`
   void launch([scheme], https)
 }
 
 /** 腾讯地图地点页 */
 export function openTencentMarker(lat: number, lng: number, name: string): void {
+  const [gLat, gLng] = gcj(lat, lng)
   const title = placeName(name)
-  const https = `https://apis.map.qq.com/uri/v1/marker?marker=coord:${lat},${lng};title:${title}&referer=${SRC}`
-  const scheme = `qqmap://map/marker?marker=coord:${lat},${lng};title:${title};addr:${title}&referer=${SRC}`
+  const https = `https://apis.map.qq.com/uri/v1/marker?marker=coord:${gLat.toFixed(6)},${gLng.toFixed(6)};title:${title}&referer=${SRC}`
+  const scheme = `qqmap://map/marker?marker=coord:${gLat.toFixed(6)},${gLng.toFixed(6)};title:${title};addr:${title}&referer=${SRC}`
   void launch([scheme], https)
 }
 

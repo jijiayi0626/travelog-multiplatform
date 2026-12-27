@@ -63,6 +63,7 @@ export function locateCity(
   lat: number,
   lng: number,
   provinceShort?: string,
+  maxDistanceKm = 120,
 ): { city: CityPoint; district?: DistrictPoint; distanceKm: number } | undefined {
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return undefined
   const pool = provinceShort ? citiesOfProvince(provinceShort) : CHINA_CITIES
@@ -78,5 +79,7 @@ export function locateCity(
       if (!best || d < best.distanceKm) best = { city, distanceKm: d }
     }
   }
+  // 超过合理半径（默认 120 公里）不强行归属到最近区县，避免境外/跨省点被错配
+  if (best && best.distanceKm > maxDistanceKm) return undefined
   return best ?? undefined
 }

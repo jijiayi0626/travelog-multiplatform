@@ -56,9 +56,13 @@ function rootOf(view: View): RootKey {
       return 'album'
     case 'footprints':
     case 'footprintEditor':
+    case 'footprintReport':
+    case 'trackDetail':
     case 'passport':
     case 'monthly':
       return 'footprints'
+    case 'positionFix':
+      return 'profile'
     case 'expenses':
     case 'expenseEditor':
       return 'expenses'

@@ -1298,7 +1298,12 @@ export interface ReverseGeoResult {
   province: string
   city: string
   district: string
+  /** 行政街道/镇（与道路名区分） */
+  township?: string
+  road?: string
+  houseNumber?: string
   street: string
+  fullAddress?: string
   areaLabel: string
   latitude: number
   longitude: number

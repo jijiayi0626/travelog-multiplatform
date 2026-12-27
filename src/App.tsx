@@ -28,6 +28,9 @@ import { AIJobHub, AIPaywall } from './components/AIJobHub'
 import { TripsPage } from './pages/TripsPage'
 import { TripDetailPage } from './pages/TripDetailPage'
 import { FootprintsPage } from './pages/FootprintsPage'
+import { PositionFixPage } from './pages/PositionFixPage'
+import { FootprintReportPage } from './pages/FootprintReportPage'
+import { TrackDetailPage } from './pages/TrackDetailPage'
 import { AlbumPage } from './pages/AlbumPage'
 import { ConsolePage } from './pages/ConsolePage'
 import { RecapPage } from './pages/RecapPage'
@@ -80,7 +83,13 @@ function parseHash(): View {
     case 'footprint-editor':
       return { name: 'footprintEditor' }
     case 'footprints':
-      return { name: 'footprints' }
+      return a ? { name: 'footprints', tab: a } : { name: 'footprints' }
+    case 'position-fix':
+      return { name: 'positionFix' }
+    case 'footprint-report':
+      return { name: 'footprintReport' }
+    case 'track':
+      return a ? { name: 'trackDetail', id: a } : { name: 'footprints', tab: 'tracks' }
     case 'album':
       return { name: 'album' }
     case 'cloud':
@@ -127,7 +136,13 @@ function toHash(view: View): string {
     case 'trip':
       return `#/trip/${view.id}/${view.tab}`
     case 'footprints':
-      return '#/footprints'
+      return view.tab ? `#/footprints/${view.tab}` : '#/footprints'
+    case 'positionFix':
+      return '#/position-fix'
+    case 'footprintReport':
+      return '#/footprint-report'
+    case 'trackDetail':
+      return `#/track/${view.id}`
     case 'album':
       return '#/album'
     case 'cloud':
@@ -192,6 +207,8 @@ function viewKey(view: View): string {
       return `trip-editor:${view.id ?? 'new'}`
     case 'share':
       return `share:${view.code}`
+    case 'trackDetail':
+      return `track:${view.id}`
     default:
       return view.name
   }
@@ -497,7 +514,13 @@ export default function App() {
       case 'trip':
         return <TripDetailPage tripId={view.id} tab={view.tab} />
       case 'footprints':
-        return <FootprintsPage />
+        return <FootprintsPage initialTab={view.tab} />
+      case 'positionFix':
+        return <PositionFixPage />
+      case 'footprintReport':
+        return <FootprintReportPage />
+      case 'trackDetail':
+        return <TrackDetailPage id={view.id} />
       case 'album':
         return <AlbumPage />
       case 'cloud':

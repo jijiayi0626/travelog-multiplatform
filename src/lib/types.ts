@@ -108,6 +108,8 @@ export interface Plan {
   createdAt: number
 }
 
+export type FootprintSource = 'manual' | 'photo' | 'auto' | 'track'
+
 export interface Footprint {
   id: string
   tripId: string
@@ -118,6 +120,46 @@ export interface Footprint {
   note: string
   visitedAt: number
   createdAt: number
+  updatedAt?: number
+  country?: string
+  countryCode?: string
+  province?: string
+  district?: string
+  /** 乡镇 / 街道名（行政街镇，非道路名） */
+  township?: string
+  adcode?: string
+  source?: FootprintSource
+}
+
+export type TrackMode = 'walk' | 'run' | 'ride' | 'drive'
+export type TrackSource = 'record' | 'gpx' | 'kml'
+
+export interface TrackPoint {
+  lat: number
+  lng: number
+  /** 时间戳 ms */
+  t: number
+  alt?: number
+  speed?: number
+}
+
+export interface Track {
+  id: string
+  tripId?: string
+  name: string
+  mode: TrackMode
+  source: TrackSource
+  startedAt: number
+  endedAt: number
+  distanceMeters: number
+  durationMs: number
+  points: TrackPoint[]
+  startName?: string
+  endName?: string
+  city?: string
+  country?: string
+  createdAt: number
+  updatedAt: number
 }
 
 export interface Member {
@@ -208,7 +250,10 @@ export type TabKey = 'plan' | 'timeline' | 'ledger' | 'checklist' | 'members' | 
 export type View =
   | { name: 'trips' }
   | { name: 'trip'; id: string; tab: TabKey }
-  | { name: 'footprints' }
+  | { name: 'footprints'; tab?: string }
+  | { name: 'positionFix' }
+  | { name: 'footprintReport' }
+  | { name: 'trackDetail'; id: string }
   | { name: 'album' }
   | { name: 'cloud' }
   | { name: 'recap' }

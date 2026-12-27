@@ -13,6 +13,7 @@ import type { Footprint, Moment, TripView } from '../lib/types'
 import { listAllMoments, listFootprints, listTrips } from '../lib/repo'
 import { useI18n, useNav, useToast } from '../lib/app-context'
 import { provinceOfFootprint } from '../lib/province'
+import { canonicalCityName, citySummaryKey } from '../lib/footprint-stats'
 import { openNavigation } from '../components/NavigationSheet'
 import { exportErrorText, sharePngBlob } from '../lib/share-image'
 import {
@@ -81,26 +82,28 @@ export function PassportPage() {
     const map = new Map<string, CityStamp>()
     const tripIdsByCity = new Map<string, Set<string>>()
     for (const footprint of data.footprints) {
-      const city = (footprint.city || footprint.placeName || '').trim() || tr('未标注城市')
-      let stamp = map.get(city)
+      const rawCity = (footprint.city || footprint.placeName || '').trim() || tr('未标注城市')
+      const city = canonicalCityName(rawCity, rawCity)
+      const key = citySummaryKey(footprint)
+      let stamp = map.get(key)
       if (!stamp) {
         stamp = { city, first: footprint.visitedAt, last: footprint.visitedAt, visits: 0, trips: 0, photos: 0, items: [] }
-        map.set(city, stamp)
+        map.set(key, stamp)
       }
       stamp.visits += 1
       stamp.first = Math.min(stamp.first || footprint.visitedAt, footprint.visitedAt)
       stamp.last = Math.max(stamp.last, footprint.visitedAt)
       stamp.items.push(footprint)
       if (footprint.tripId) {
-        const ids = tripIdsByCity.get(city) ?? new Set<string>()
+        const ids = tripIdsByCity.get(key) ?? new Set<string>()
         ids.add(footprint.tripId)
-        tripIdsByCity.set(city, ids)
+        tripIdsByCity.set(key, ids)
       }
     }
 
-    for (const [city, stamp] of map) {
-      const bare = bareName(city)
-      const ids = tripIdsByCity.get(city) ?? new Set<string>()
+    for (const [key, stamp] of map) {
+      const bare = bareName(stamp.city)
+      const ids = tripIdsByCity.get(key) ?? new Set<string>()
       const relatedTrips = data.trips.filter(
         (trip) =>
           ids.has(trip.id) ||
@@ -229,6 +232,23 @@ export function PassportPage() {
           {tr('本月月报')}
         </button>
       </header>
+
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className="chip px-3 py-1.5 text-caption"
+          onClick={() => nav.navigate({ name: 'footprints' })}
+        >
+          {tr('足迹地图与卡片墙')}
+        </button>
+        <button
+          type="button"
+          className="chip px-3 py-1.5 text-caption"
+          onClick={() => nav.navigate({ name: 'footprintReport' })}
+        >
+          {tr('足迹报告（周报 / 月报）')}
+        </button>
+      </div>
 
       {!loading ? (
         <div className="space-y-1.5">

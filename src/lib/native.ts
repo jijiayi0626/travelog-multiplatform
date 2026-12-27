@@ -11,15 +11,56 @@ import { Share } from '@capacitor/share'
  * 不依赖 Google Play 服务，因此在华为鸿蒙 / 无 GMS 设备上同样可用。
  */
 
+interface NativeLocationResult {
+  latitude: number
+  longitude: number
+  accuracy?: number
+  altitude?: number
+  speed?: number
+  bearing?: number
+  timestamp?: number
+  elapsedRealtimeMs?: number
+  provider?: string
+}
+
+export interface GnssGroupStat {
+  visible: number
+  used: number
+}
+
+export interface GnssSnapshot {
+  satelliteCount: number
+  usedInFixCount: number
+  groups: Record<'beidou' | 'gps' | 'galileo' | 'glonass' | 'qzss' | 'sbas' | 'navic' | 'other', GnssGroupStat>
+  timestamp: number
+}
+
+export interface LocationDiagnostics {
+  locationEnabled: boolean
+  gpsEnabled: boolean
+  networkEnabled: boolean
+  fineGranted: boolean
+  coarseGranted: boolean
+  backgroundGranted: boolean
+  geocoderPresent: boolean
+  gnssSupported: boolean
+  providers: string[]
+  sdkInt: number
+}
+
 interface SystemLocationPlugin {
   requestPermission(): Promise<{ granted: boolean }>
-  getCurrent(): Promise<{ latitude: number; longitude: number; accuracy?: number }>
-  watch(): Promise<{ watching: boolean }>
+  getCurrent(options?: { maxAgeMs?: number; timeoutMs?: number }): Promise<NativeLocationResult>
+  watch(options?: { minTimeMs?: number; minDistanceM?: number }): Promise<{ watching: boolean }>
   clearWatch(): Promise<void>
+  getDiagnostics(): Promise<LocationDiagnostics>
+  startGnss(): Promise<{ listening: boolean }>
+  stopGnss(): Promise<void>
   addListener(
     event: 'locationChange',
-    listener: (data: { latitude: number; longitude: number }) => void,
+    listener: (data: NativeLocationResult) => void,
   ): Promise<{ remove: () => void }>
+  addListener(event: 'gnssStatus', listener: (data: GnssSnapshot) => void): Promise<{ remove: () => void }>
 }
 
 const SystemLocation = registerPlugin<SystemLocationPlugin>('SystemLocation')
@@ -43,6 +84,27 @@ export function initNative(): void {
 export interface Fix {
   latitude: number
   longitude: number
+  accuracy?: number
+  altitude?: number
+  speed?: number
+  bearing?: number
+  timestamp?: number
+  elapsedRealtimeMs?: number
+  provider?: string
+}
+
+function toFix(data: NativeLocationResult): Fix {
+  return {
+    latitude: data.latitude,
+    longitude: data.longitude,
+    accuracy: data.accuracy !== undefined && data.accuracy >= 0 ? data.accuracy : undefined,
+    altitude: data.altitude,
+    speed: data.speed,
+    bearing: data.bearing,
+    timestamp: data.timestamp,
+    elapsedRealtimeMs: data.elapsedRealtimeMs,
+    provider: data.provider,
+  }
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -65,53 +127,139 @@ export async function requestLocationPermission(): Promise<boolean> {
 export async function getBestFix(): Promise<Fix | null> {
   if (!Capacitor.isNativePlatform()) return null
   try {
-    const result = await withTimeout(SystemLocation.getCurrent(), 15000)
-    return { latitude: result.latitude, longitude: result.longitude }
+    const result = await withTimeout(SystemLocation.getCurrent(), 16000)
+    return toFix(result)
   } catch {
     return null
   }
+}
+
+/** 定位诊断页用：返回完整 Fix 信息（失败抛错，便于展示原因） */
+export async function getDetailedFix(options?: { maxAgeMs?: number; timeoutMs?: number }): Promise<Fix> {
+  if (Capacitor.isNativePlatform()) {
+    const timeoutMs = options?.timeoutMs ?? 15000
+    const result = await withTimeout(SystemLocation.getCurrent({ ...options, timeoutMs }), timeoutMs + 2000)
+    return toFix(result)
+  }
+  if (typeof navigator === 'undefined' || !navigator.geolocation) throw new Error('当前环境不支持定位')
+  return new Promise<Fix>((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) =>
+        resolve({
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+          altitude: pos.coords.altitude ?? undefined,
+          speed: pos.coords.speed ?? undefined,
+          timestamp: pos.timestamp,
+        }),
+      (err) => reject(new Error(err.message || '定位失败')),
+      { enableHighAccuracy: true, timeout: options?.timeoutMs ?? 15000, maximumAge: options?.maxAgeMs ?? 0 },
+    )
+  })
 }
 
 export async function getCurrentFix(): Promise<Fix | null> {
   return getBestFix()
 }
 
-let watchHandle: { remove: () => void } | null = null
-let watching = false
+export async function getLocationDiagnostics(): Promise<LocationDiagnostics | null> {
+  if (!Capacitor.isNativePlatform()) return null
+  try {
+    return await SystemLocation.getDiagnostics()
+  } catch {
+    return null
+  }
+}
+
+export async function startGnssWatch(onUpdate: (snapshot: GnssSnapshot) => void): Promise<() => void> {
+  if (!Capacitor.isNativePlatform()) return () => {}
+  let handle: { remove: () => void } | null = null
+  try {
+    handle = await SystemLocation.addListener('gnssStatus', onUpdate)
+    await SystemLocation.startGnss()
+  } catch {
+    if (handle) handle.remove()
+    return () => {}
+  }
+  return () => {
+    if (handle) handle.remove()
+    void SystemLocation.stopGnss().catch(() => {})
+  }
+}
+
+interface WatchSubscriber {
+  onFix: (fix: Fix) => void
+  onError?: (message: string) => void
+  minTimeMs: number
+  minDistanceM: number
+}
+
+const watchSubscribers = new Map<string, WatchSubscriber>()
+let watchSeq = 0
+let sharedWatchHandle: { remove: () => void } | null = null
 
 export async function watchNativeFix(
   onFix: (fix: Fix) => void,
   onError?: (message: string) => void,
+  options?: { minTimeMs?: number; minDistanceM?: number },
 ): Promise<string | null> {
   if (!Capacitor.isNativePlatform()) return null
+  const id = `watch-${++watchSeq}`
+  watchSubscribers.set(id, {
+    onFix,
+    onError,
+    minTimeMs: options?.minTimeMs ?? 5000,
+    minDistanceM: options?.minDistanceM ?? 10,
+  })
   try {
-    watchHandle = await SystemLocation.addListener('locationChange', (data) => {
-      onFix({ latitude: data.latitude, longitude: data.longitude })
+    if (!sharedWatchHandle) {
+      sharedWatchHandle = await SystemLocation.addListener('locationChange', (data) => {
+        const fix = toFix(data)
+        for (const sub of watchSubscribers.values()) sub.onFix(fix)
+      })
+    }
+    const subs = Array.from(watchSubscribers.values())
+    await SystemLocation.watch({
+      minTimeMs: Math.min(...subs.map((s) => s.minTimeMs)),
+      minDistanceM: Math.min(...subs.map((s) => s.minDistanceM)),
     })
-    await SystemLocation.watch()
-    watching = true
-    return 'system-location'
+    return id
   } catch (error) {
+    watchSubscribers.delete(id)
     onError?.((error as Error).message || '定位失败')
     return null
   }
 }
 
-export async function clearNativeWatch(_id: string): Promise<void> {
+export async function clearNativeWatch(id: string): Promise<void> {
   if (!Capacitor.isNativePlatform()) return
-  try {
-    if (watching) await SystemLocation.clearWatch()
-  } catch {
-    /* 已停止时忽略 */
-  }
-  watching = false
-  if (watchHandle) {
+  if (id) watchSubscribers.delete(id)
+  else watchSubscribers.clear()
+  if (watchSubscribers.size === 0) {
     try {
-      watchHandle.remove()
+      await SystemLocation.clearWatch()
     } catch {
-      /* 忽略 */
+      /* 已停止时忽略 */
     }
-    watchHandle = null
+    if (sharedWatchHandle) {
+      try {
+        sharedWatchHandle.remove()
+      } catch {
+        /* 忽略 */
+      }
+      sharedWatchHandle = null
+    }
+    return
+  }
+  try {
+    const subs = Array.from(watchSubscribers.values())
+    await SystemLocation.watch({
+      minTimeMs: Math.min(...subs.map((s) => s.minTimeMs)),
+      minDistanceM: Math.min(...subs.map((s) => s.minDistanceM)),
+    })
+  } catch {
+    /* 忽略 */
   }
 }
 
